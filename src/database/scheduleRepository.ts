@@ -1,0 +1,283 @@
+import { getDatabase } from './database';
+import {
+  cancelMedicationReminders,
+  syncMedicationRemindersAfterChange,
+} from '../services/reminderSync';
+
+export interface MedicationSchedule {
+  id: string;
+  medication_id: string;
+  weekday: number | null;
+  hour: number;
+  minute: number;
+  dose_amount: number;
+  dose_unit: string;
+  units_per_dose: number;
+  enabled: number;
+}
+
+export interface MedicationScheduleInput {
+  weekday: number | null;
+  hour: number;
+  minute: number;
+  dose_amount: number;
+  dose_unit: string;
+  units_per_dose: number;
+  enabled?: boolean;
+}
+
+function generateId(): string {
+  return `${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 11)}`;
+}
+
+function validateSchedule(schedule: MedicationScheduleInput): void {
+  if (
+    !Number.isInteger(schedule.hour) ||
+    schedule.hour < 0 ||
+    schedule.hour > 23
+  ) {
+    throw new Error('La hora debe estar entre 0 y 23.');
+  }
+
+  if (
+    !Number.isInteger(schedule.minute) ||
+    schedule.minute < 0 ||
+    schedule.minute > 59
+  ) {
+    throw new Error('Los minutos deben estar entre 0 y 59.');
+  }
+
+  if (
+    schedule.weekday !== null &&
+    (!Number.isInteger(schedule.weekday) ||
+      schedule.weekday < 1 ||
+      schedule.weekday > 7)
+  ) {
+    throw new Error('El día debe estar entre 1 (lunes) y 7 (domingo).');
+  }
+
+  if (!Number.isFinite(schedule.dose_amount) || schedule.dose_amount <= 0) {
+    throw new Error('La dosis debe ser mayor que cero.');
+  }
+
+  if (!schedule.dose_unit.trim()) {
+    throw new Error('La unidad de dosis es obligatoria.');
+  }
+
+  if (
+    !Number.isFinite(schedule.units_per_dose) ||
+    schedule.units_per_dose <= 0
+  ) {
+    throw new Error('Las unidades por toma deben ser mayores que cero.');
+  }
+}
+
+export async function getSchedulesForMedication(
+  medicationId: string
+): Promise<MedicationSchedule[]> {
+  const db = await getDatabase();
+
+  return await db.getAllAsync<MedicationSchedule>(
+    `SELECT * FROM medication_schedules
+     WHERE medication_id = ?
+     ORDER BY
+       CASE WHEN weekday IS NULL THEN 0 ELSE weekday END,
+       hour,
+       minute`,
+    medicationId
+  );
+}
+
+export async function createSchedule(
+  medicationId: string,
+  schedule: MedicationScheduleInput
+): Promise<string> {
+  validateSchedule(schedule);
+
+  const db = await getDatabase();
+  const id = generateId();
+
+  await cancelMedicationReminders(medicationId);
+
+  await db.runAsync(
+    `INSERT INTO medication_schedules (
+      id,
+      medication_id,
+      weekday,
+      hour,
+      minute,
+      dose_amount,
+      dose_unit,
+      units_per_dose,
+      enabled
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    medicationId,
+    schedule.weekday,
+    schedule.hour,
+    schedule.minute,
+    schedule.dose_amount,
+    schedule.dose_unit.trim(),
+    schedule.units_per_dose,
+    schedule.enabled === false ? 0 : 1
+  );
+
+  await syncMedicationRemindersAfterChange('crear un horario');
+  return id;
+}
+
+export async function updateSchedule(
+  scheduleId: string,
+  schedule: MedicationScheduleInput
+): Promise<void> {
+  validateSchedule(schedule);
+
+  const db = await getDatabase();
+  const existing = await db.getFirstAsync<{ medication_id: string }>(
+    'SELECT medication_id FROM medication_schedules WHERE id = ?',
+    scheduleId
+  );
+
+  if (!existing) {
+    throw new Error('No se encontró el horario para actualizar.');
+  }
+
+  await cancelMedicationReminders(existing.medication_id);
+
+  const result = await db.runAsync(
+    `UPDATE medication_schedules
+     SET weekday = ?,
+         hour = ?,
+         minute = ?,
+         dose_amount = ?,
+         dose_unit = ?,
+         units_per_dose = ?,
+         enabled = ?
+     WHERE id = ?`,
+    schedule.weekday,
+    schedule.hour,
+    schedule.minute,
+    schedule.dose_amount,
+    schedule.dose_unit.trim(),
+    schedule.units_per_dose,
+    schedule.enabled === false ? 0 : 1,
+    scheduleId
+  );
+
+  if (result.changes === 0) {
+    throw new Error('No se encontró el horario para actualizar.');
+  }
+
+  await syncMedicationRemindersAfterChange('actualizar un horario');
+}
+
+export async function deleteSchedule(scheduleId: string): Promise<void> {
+  const db = await getDatabase();
+  const existing = await db.getFirstAsync<{ medication_id: string }>(
+    'SELECT medication_id FROM medication_schedules WHERE id = ?',
+    scheduleId
+  );
+
+  if (!existing) {
+    throw new Error('No se encontró el horario para eliminar.');
+  }
+
+  await cancelMedicationReminders(existing.medication_id);
+
+  const result = await db.runAsync(
+    'DELETE FROM medication_schedules WHERE id = ?',
+    scheduleId
+  );
+
+  if (result.changes === 0) {
+    throw new Error('No se encontró el horario para eliminar.');
+  }
+
+  await syncMedicationRemindersAfterChange('eliminar un horario');
+}
+
+export async function replaceMedicationSchedules(
+  medicationId: string,
+  schedules: MedicationScheduleInput[]
+): Promise<void> {
+  schedules.forEach(validateSchedule);
+
+  const db = await getDatabase();
+  const medication = await db.getFirstAsync<{ id: string }>(
+    'SELECT id FROM medications WHERE id = ?',
+    medicationId
+  );
+
+  if (!medication) {
+    throw new Error('No se encontró el medicamento.');
+  }
+
+  await cancelMedicationReminders(medicationId);
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'DELETE FROM medication_schedules WHERE medication_id = ?',
+      medicationId
+    );
+
+    for (const schedule of schedules) {
+      await db.runAsync(
+        `INSERT INTO medication_schedules (
+          id,
+          medication_id,
+          weekday,
+          hour,
+          minute,
+          dose_amount,
+          dose_unit,
+          units_per_dose,
+          enabled
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        generateId(),
+        medicationId,
+        schedule.weekday,
+        schedule.hour,
+        schedule.minute,
+        schedule.dose_amount,
+        schedule.dose_unit.trim(),
+        schedule.units_per_dose,
+        schedule.enabled === false ? 0 : 1
+      );
+    }
+  });
+
+  await syncMedicationRemindersAfterChange('reemplazar horarios');
+}
+
+export async function setScheduleEnabled(
+  scheduleId: string,
+  enabled: boolean
+): Promise<void> {
+  const db = await getDatabase();
+  const schedule = await db.getFirstAsync<{ medication_id: string }>(
+    'SELECT medication_id FROM medication_schedules WHERE id = ?',
+    scheduleId
+  );
+
+  if (!schedule) {
+    throw new Error('No se encontró el horario.');
+  }
+
+  await cancelMedicationReminders(schedule.medication_id);
+
+  const result = await db.runAsync(
+    `UPDATE medication_schedules
+     SET enabled = ?
+     WHERE id = ?`,
+    enabled ? 1 : 0,
+    scheduleId
+  );
+
+  if (result.changes === 0) {
+    throw new Error('No se encontró el horario.');
+  }
+
+  await syncMedicationRemindersAfterChange('activar o desactivar un horario');
+}
