@@ -201,7 +201,6 @@ async function isReminderDoseStillPending(reminder: ReminderRow): Promise<boolea
 
   if (
     !dose ||
-    dose.scheduled_at !== reminder.scheduled_at ||
     !isReminderEnabledAt(dose, dose.scheduled_at)
   ) {
     return false;
