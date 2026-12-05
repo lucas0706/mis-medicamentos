@@ -161,6 +161,32 @@ async function cancelReminderByNotificationId(
   }
 }
 
+async function isReminderDoseStillPending(reminder: ReminderRow): Promise<boolean> {
+  if (!reminder.dose_id) return false;
+
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ pending: number }>(
+    `SELECT 1 AS pending
+     FROM dose_logs AS doses
+     INNER JOIN medications
+       ON medications.id = doses.medication_id
+     WHERE doses.id = ?
+       AND doses.medication_id = ?
+       AND doses.status = 'pending'
+       AND medications.active = 1
+       AND medications.reminders_enabled = 1
+       AND medications.reminder_suspension_reason = 'none'
+       AND (
+         medications.reminders_enabled_since IS NULL
+         OR doses.scheduled_at > medications.reminders_enabled_since
+       )`,
+    reminder.dose_id,
+    reminder.medication_id
+  );
+
+  return row !== null;
+}
+
 async function getReminderForDose(doseId: string): Promise<ReminderRow | null> {
   const db = await getDatabase();
 
@@ -263,7 +289,7 @@ async function saveScheduledReminder(
   });
 }
 
-export async function syncMedicationReminders(
+async function performMedicationReminderSync(
   options: ReminderSyncOptions = {}
 ): Promise<ReminderSyncResult> {
   const result: ReminderSyncResult = {
@@ -388,6 +414,33 @@ export async function syncMedicationReminders(
       !Number.isNaN(scheduledAt.getTime());
 
     if (!matchesDose) {
+      // Una notificación ya entregada no debe desaparecer solo porque su horario
+      // quedó en el pasado: la toma puede seguir pendiente hasta que el usuario actúe.
+      // También cubre el caso en que Android entregó la notificación pero la app
+      // todavía no alcanzó a marcar el registro como "delivered".
+      if (
+        reminder.dose_id &&
+        (reminder.status === 'delivered' ||
+          new Date(reminder.scheduled_at).getTime() <= now.getTime())
+      ) {
+        try {
+          const stillPending = await isReminderDoseStillPending(reminder);
+          if (stillPending) {
+            if (reminder.status === 'scheduled') {
+              await updateReminderStatus(reminder, 'delivered');
+            }
+            continue;
+          }
+        } catch (error) {
+          result.errors.push(
+            `No se pudo verificar la toma del recordatorio ${reminder.id}: ${getErrorMessage(error)}`
+          );
+          // Ante una falla de lectura, preservar la notificación es más seguro
+          // que descartarla y ocultar una toma que podría seguir pendiente.
+          continue;
+        }
+      }
+
       try {
         await cancelReminderRow(reminder, result);
       } catch (error) {
@@ -503,6 +556,26 @@ export async function syncMedicationReminders(
   }
 
   return result;
+}
+
+// Serializa sincronizaciones completas: la cola SQLite por sí sola no evita
+// que dos ejecuciones programen/cancelen notificaciones nativas en distinto orden.
+let reminderSyncQueue: Promise<void> = Promise.resolve();
+
+export function syncMedicationReminders(
+  options: ReminderSyncOptions = {}
+): Promise<ReminderSyncResult> {
+  const run = reminderSyncQueue.then(
+    () => performMedicationReminderSync(options),
+    () => performMedicationReminderSync(options)
+  );
+
+  reminderSyncQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+
+  return run;
 }
 
 export async function syncMedicationRemindersAfterChange(
