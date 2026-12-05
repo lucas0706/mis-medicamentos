@@ -2,13 +2,15 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as IntentLauncher from 'expo-intent-launcher';
 import {
-  AndroidAudioContentType,
-  AndroidAudioUsage,
   AndroidImportance,
 } from 'expo-notifications';
+import { getActiveMedicationSound } from './medicationSound';
 
-const CHANNEL_ID = 'medication-reminders-v1';
 const CATEGORY_ID = 'medication_reminder';
+
+function supportsAndroidNotificationChannels(): boolean {
+  return Platform.OS === 'android' && Number(Platform.Version) >= 26;
+}
 
 export const MEDICATION_ACTIONS = {
   TAKEN: 'MEDICATION_TAKEN',
@@ -80,19 +82,13 @@ export async function openDoNotDisturbSettings(): Promise<void> {
 export async function configureMedicationChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
 
-  await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-    name: 'Recordatorios de medicamentos',
-    description: 'Alarmas programadas para las tomas de medicamentos.',
-    importance: AndroidImportance.MAX,
-    sound: null,
-    enableVibrate: true,
-    vibrationPattern: [0, 400, 200, 400],
-    bypassDnd: true,
-    audioAttributes: {
-      usage: AndroidAudioUsage.ALARM,
-      contentType: AndroidAudioContentType.SONIFICATION,
-    },
-  });
+  await getActiveMedicationSound();
+}
+
+export async function getMedicationReminderChannelId(): Promise<string | null> {
+  if (!supportsAndroidNotificationChannels()) return null;
+
+  return (await getActiveMedicationSound()).channelId;
 }
 
 export async function getMedicationChannelStatus(): Promise<{
@@ -103,8 +99,14 @@ export async function getMedicationChannelStatus(): Promise<{
   if (Platform.OS !== 'android') {
     return { exists: true, bypassDnd: false, importance: null };
   }
+  if (!supportsAndroidNotificationChannels()) {
+    return { exists: false, bypassDnd: false, importance: null };
+  }
 
-  const channel = await Notifications.getNotificationChannelAsync(CHANNEL_ID);
+  const selection = await getActiveMedicationSound();
+  const channel = await Notifications.getNotificationChannelAsync(
+    selection.channelId
+  );
 
   return {
     exists: channel !== null,
@@ -153,13 +155,17 @@ export async function scheduleMedicationReminder(params: {
     Platform.OS === 'android'
       ? await checkExactAlarmPermission()
       : true;
+  const channelId = await getMedicationReminderChannelId();
+  const useDefaultSound =
+    Platform.OS === 'ios' ||
+    (Platform.OS === 'android' && !supportsAndroidNotificationChannels());
 
   const trigger: Notifications.DateTriggerInput = {
     type: Notifications.SchedulableTriggerInputTypes.DATE,
     date: params.scheduledAt,
     ...(Platform.OS === 'android'
       ? {
-          channelId: CHANNEL_ID,
+          ...(channelId ? { channelId } : {}),
           delivery: exactAlarmGranted ? 'alarmClock' : 'bestEffort',
         }
       : {}),
@@ -169,7 +175,7 @@ export async function scheduleMedicationReminder(params: {
     content: {
       title: `Hora de tomar ${params.medicationName}`,
       body: `Dosis: ${params.dosage}`,
-      sound: 'default',
+      ...(useDefaultSound ? { sound: 'default' as const } : {}),
       categoryIdentifier: CATEGORY_ID,
       data: {
         medicationId: params.medicationId,

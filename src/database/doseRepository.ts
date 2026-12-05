@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { getDatabase } from './database';
+import { getDatabase, withDatabaseTransaction } from './database';
 import {
   cancelDoseReminder,
   completeDoseReminder,
@@ -8,6 +8,7 @@ import {
 } from '../services/reminderSync';
 
 export type DoseStatus = 'pending' | 'taken' | 'skipped';
+export type DoseType = 'scheduled' | 'as_needed';
 
 export interface DoseDetails {
   dose_amount: number;
@@ -17,15 +18,23 @@ export interface DoseDetails {
 
 export interface DoseLog extends DoseDetails {
   id: string;
-  medication_id: string;
+  medication_id: string | null;
   scheduled_at: string;
   taken_at: string | null;
   status: DoseStatus;
+  medication_name_snapshot: string | null;
+  medication_color_snapshot: string | null;
+  secondary_color_snapshot: string | null;
+  dose_type: DoseType | null;
   stock_deducted: number;
   notes: string | null;
   created_at: string;
   updated_at: string;
 }
+
+export type DoseHistoryEntry = Omit<DoseLog, 'taken_at'> & {
+  taken_at: string;
+};
 
 function generateId(): string {
   return `${Date.now().toString(36)}-${Math.random()
@@ -54,12 +63,9 @@ async function withDoseTransaction(
   db: SQLiteDatabase,
   task: (transaction: SQLiteDatabase) => Promise<void>
 ): Promise<void> {
-  if (Platform.OS === 'web') {
-    await db.withTransactionAsync(() => task(db));
-    return;
-  }
-
-  await db.withExclusiveTransactionAsync(task);
+  await withDatabaseTransaction(db, task, {
+    exclusive: Platform.OS !== 'web',
+  });
 }
 
 async function markDoseTakenInTransaction(
@@ -67,7 +73,7 @@ async function markDoseTakenInTransaction(
   doseId: string,
   takenAt: Date,
   units?: number
-): Promise<void> {
+): Promise<boolean> {
   const now = takenAt.toISOString();
   const dose = await transaction.getFirstAsync<DoseLog>(
     'SELECT * FROM dose_logs WHERE id = ?',
@@ -78,10 +84,13 @@ async function markDoseTakenInTransaction(
     throw new Error('No se encontró el registro de la toma.');
   }
 
-  if (dose.status === 'taken') return;
+  if (dose.status === 'taken') return false;
 
   if (dose.status !== 'pending') {
     throw new Error('Solo se puede marcar como tomada una dosis pendiente.');
+  }
+  if (!dose.medication_id) {
+    throw new Error('La toma no está asociada a un medicamento.');
   }
 
   const unitsToDeduct = units ?? dose.units_per_dose;
@@ -91,9 +100,20 @@ async function markDoseTakenInTransaction(
   }
 
   const medication = await transaction.getFirstAsync<{
+    name: string;
+    color: string;
+    secondary_color: string | null;
+    frequency_type: string;
     stock_quantity: number;
+    track_stock: number;
+    suspend_reminders_on_empty_stock: number;
+    reminder_suspension_reason: 'none' | 'manual' | 'stock';
   }>(
-    'SELECT stock_quantity FROM medications WHERE id = ?',
+    `SELECT name, color, secondary_color, frequency_type,
+            stock_quantity, track_stock,
+            suspend_reminders_on_empty_stock, reminder_suspension_reason
+     FROM medications
+     WHERE id = ?`,
     dose.medication_id
   );
 
@@ -101,27 +121,50 @@ async function markDoseTakenInTransaction(
     throw new Error('No se encontró el medicamento asociado.');
   }
 
-  if (medication.stock_quantity < unitsToDeduct) {
-    throw new Error(
-      `Stock insuficiente. Disponible: ${medication.stock_quantity}. Necesario: ${unitsToDeduct}.`
-    );
-  }
+  let stockDeducted = 0;
+  let remindersSuspended = false;
+  if (medication.track_stock === 1) {
+    const availableStock = Math.max(medication.stock_quantity, 0);
+    stockDeducted = Math.min(availableStock, unitsToDeduct);
 
-  const stockUpdate = await transaction.runAsync(
-    `UPDATE medications
-     SET stock_quantity = stock_quantity - ?,
-         updated_at = ?
-     WHERE id = ? AND stock_quantity >= ?`,
-    unitsToDeduct,
-    now,
-    dose.medication_id,
-    unitsToDeduct
-  );
+    if (stockDeducted > 0 || medication.stock_quantity < 0) {
+      const stockUpdate = await transaction.runAsync(
+        `UPDATE medications
+         SET stock_quantity = MAX(stock_quantity - ?, 0),
+             updated_at = ?
+         WHERE id = ?`,
+        stockDeducted,
+        now,
+        dose.medication_id
+      );
 
-  if (stockUpdate.changes === 0) {
-    throw new Error(
-      `Stock insuficiente. Disponible: ${medication.stock_quantity}. Necesario: ${unitsToDeduct}.`
+      if (stockUpdate.changes === 0) {
+        throw new Error('No se pudo actualizar el stock del medicamento.');
+      }
+    }
+
+    const remainingStock = Math.max(
+      medication.stock_quantity - stockDeducted,
+      0
     );
+    if (
+      medication.suspend_reminders_on_empty_stock === 1 &&
+      medication.reminder_suspension_reason === 'none' &&
+      remainingStock === 0
+    ) {
+      const suspensionUpdate = await transaction.runAsync(
+        `UPDATE medications
+         SET reminder_suspension_reason = 'stock',
+             updated_at = ?
+         WHERE id = ?
+           AND track_stock = 1
+           AND suspend_reminders_on_empty_stock = 1
+           AND reminder_suspension_reason = 'none'`,
+        now,
+        dose.medication_id
+      );
+      remindersSuspended = suspensionUpdate.changes > 0;
+    }
   }
 
   const doseUpdate = await transaction.runAsync(
@@ -129,16 +172,85 @@ async function markDoseTakenInTransaction(
      SET status = 'taken',
          taken_at = ?,
          stock_deducted = ?,
-         updated_at = ?
+         updated_at = ?,
+         medication_name_snapshot = ?,
+         medication_color_snapshot = ?,
+         secondary_color_snapshot = ?,
+         dose_type = ?
      WHERE id = ? AND status = 'pending'`,
     now,
-    unitsToDeduct,
+    stockDeducted,
     now,
+    medication.name,
+    medication.color,
+    medication.secondary_color,
+    medication.frequency_type === 'as_needed' ? 'as_needed' : 'scheduled',
     doseId
   );
 
   if (doseUpdate.changes === 0) {
     throw new Error('La toma dejó de estar pendiente durante la operación.');
+  }
+
+  return remindersSuspended;
+}
+
+async function restoreStockForDose(
+  transaction: SQLiteDatabase,
+  dose: DoseLog,
+  now: string
+): Promise<void> {
+  if (dose.stock_deducted === 0) return;
+  if (!dose.medication_id) {
+    throw new Error('La toma conservada no está asociada a un medicamento.');
+  }
+
+  const medication = await transaction.getFirstAsync<{
+    id: string;
+  }>(
+    'SELECT id FROM medications WHERE id = ?',
+    dose.medication_id
+  );
+
+  if (!medication) {
+    throw new Error('No se encontró el medicamento para restituir el stock.');
+  }
+
+  const stockUpdate = await transaction.runAsync(
+    `UPDATE medications
+     SET stock_quantity = stock_quantity + ?,
+         reminder_suspension_reason = CASE
+           WHEN reminder_suspension_reason = 'stock'
+             AND track_stock = 1
+             AND suspend_reminders_on_empty_stock = 1
+             AND stock_quantity + ? > 0
+             AND reminders_enabled = 1
+             AND active = 1
+           THEN 'none'
+           ELSE reminder_suspension_reason
+         END,
+         reminders_enabled_since = CASE
+           WHEN reminder_suspension_reason = 'stock'
+             AND track_stock = 1
+             AND suspend_reminders_on_empty_stock = 1
+             AND stock_quantity + ? > 0
+             AND reminders_enabled = 1
+             AND active = 1
+           THEN ?
+           ELSE reminders_enabled_since
+         END,
+         updated_at = ?
+     WHERE id = ?`,
+    dose.stock_deducted,
+    dose.stock_deducted,
+    dose.stock_deducted,
+    now,
+    now,
+    dose.medication_id
+  );
+
+  if (stockUpdate.changes === 0) {
+    throw new Error('No se encontró el medicamento para restituir el stock.');
   }
 }
 
@@ -201,6 +313,7 @@ export async function recordAsNeededDose(
   const id = generateId();
   const timestamp = takenAt.toISOString();
 
+  let remindersSuspended = false;
   await withDoseTransaction(db, async (transaction) => {
     const medication = await transaction.getFirstAsync<{
       active: number;
@@ -242,8 +355,18 @@ export async function recordAsNeededDose(
       timestamp
     );
 
-    await markDoseTakenInTransaction(transaction, id, takenAt);
+    remindersSuspended = await markDoseTakenInTransaction(
+      transaction,
+      id,
+      takenAt
+    );
   });
+
+  if (remindersSuspended) {
+    await syncMedicationRemindersAfterChange(
+      'agotar el stock al registrar una toma SOS'
+    );
+  }
 
   return id;
 }
@@ -318,14 +441,14 @@ export async function getDoseLogsForDate(
   );
 }
 
-export async function getDoseHistory(
+export async function getDoseLogsForRange(
   startDate: Date,
   endDate: Date
 ): Promise<DoseLog[]> {
   if (
     Number.isNaN(startDate.getTime()) ||
     Number.isNaN(endDate.getTime()) ||
-    startDate > endDate
+    startDate >= endDate
   ) {
     throw new Error('El rango de fechas no es válido.');
   }
@@ -334,8 +457,34 @@ export async function getDoseHistory(
 
   return await db.getAllAsync<DoseLog>(
     `SELECT * FROM dose_logs
-     WHERE scheduled_at >= ? AND scheduled_at <= ?
-     ORDER BY scheduled_at DESC`,
+     WHERE scheduled_at >= ? AND scheduled_at < ?
+     ORDER BY scheduled_at ASC`,
+    startDate.toISOString(),
+    endDate.toISOString()
+  );
+}
+
+export async function getDoseHistory(
+  startDate: Date,
+  endDate: Date
+): Promise<DoseHistoryEntry[]> {
+  if (
+    Number.isNaN(startDate.getTime()) ||
+    Number.isNaN(endDate.getTime()) ||
+    startDate >= endDate
+  ) {
+    throw new Error('El rango de fechas no es válido.');
+  }
+
+  const db = await getDatabase();
+
+  return await db.getAllAsync<DoseHistoryEntry>(
+    `SELECT * FROM dose_logs
+     WHERE status = 'taken'
+       AND taken_at IS NOT NULL
+       AND taken_at >= ?
+       AND taken_at < ?
+     ORDER BY taken_at ASC`,
     startDate.toISOString(),
     endDate.toISOString()
   );
@@ -378,11 +527,22 @@ export async function markDoseTaken(
   const db = await getDatabase();
   const takenAt = new Date();
 
+  let remindersSuspended = false;
   await withDoseTransaction(db, async (transaction) => {
-    await markDoseTakenInTransaction(transaction, doseId, takenAt, units);
+    remindersSuspended = await markDoseTakenInTransaction(
+      transaction,
+      doseId,
+      takenAt,
+      units
+    );
   });
 
   await completeDoseReminder(doseId);
+  if (remindersSuspended) {
+    await syncMedicationRemindersAfterChange(
+      'agotar el stock al registrar una toma'
+    );
+  }
 }
 
 export async function undoDoseTaken(doseId: string): Promise<void> {
@@ -402,20 +562,11 @@ export async function undoDoseTaken(doseId: string): Promise<void> {
     if (dose.status !== 'taken') {
       return;
     }
-
-    const stockUpdate = await transaction.runAsync(
-      `UPDATE medications
-       SET stock_quantity = stock_quantity + ?,
-           updated_at = ?
-       WHERE id = ?`,
-      dose.stock_deducted,
-      now,
-      dose.medication_id
-    );
-
-    if (stockUpdate.changes === 0) {
-      throw new Error('No se encontró el medicamento para restituir el stock.');
+    if (!dose.medication_id) {
+      throw new Error('No se puede deshacer una toma sin medicamento asociado.');
     }
+
+    await restoreStockForDose(transaction, dose, now);
 
     await transaction.runAsync(
       `UPDATE dose_logs
@@ -451,6 +602,9 @@ export async function markDoseSkipped(doseId: string): Promise<void> {
         'Primero debes deshacer la toma antes de marcarla como omitida.'
       );
     }
+    if (!dose.medication_id) {
+      throw new Error('La toma no está asociada a un medicamento.');
+    }
 
     await transaction.runAsync(
       `UPDATE dose_logs
@@ -480,21 +634,12 @@ export async function restoreDoseToPending(
     if (!dose) {
       throw new Error('No se encontró el registro de la toma.');
     }
+    if (!dose.medication_id) {
+      throw new Error('La toma no está asociada a un medicamento.');
+    }
 
     if (dose.status === 'taken') {
-      const stockUpdate = await transaction.runAsync(
-        `UPDATE medications
-         SET stock_quantity = stock_quantity + ?,
-             updated_at = ?
-         WHERE id = ?`,
-        dose.stock_deducted,
-        now,
-        dose.medication_id
-      );
-
-      if (stockUpdate.changes === 0) {
-        throw new Error('No se encontró el medicamento para restituir el stock.');
-      }
+      await restoreStockForDose(transaction, dose, now);
     }
 
     await transaction.runAsync(

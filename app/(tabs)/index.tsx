@@ -6,6 +6,8 @@ import {
   type ComponentProps,
 } from 'react';
 import {
+  AppState,
+  Alert,
   ActivityIndicator,
   Pressable,
   ScrollView,
@@ -13,17 +15,20 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Button, Snackbar, Surface } from 'react-native-paper';
+import { Button, FAB, Snackbar, Surface } from 'react-native-paper';
 
 import { EmptyState } from '@/components/EmptyState';
+import { MedicationColorIndicator } from '@/components/MedicationColorIndicator';
 import { ProgressRing } from '@/components/ProgressRing';
 import { SectionHeader } from '@/components/SectionHeader';
 import { ThemeModeSelector } from '@/components/ThemeModeSelector';
 import { useAppTheme } from '@/components/AppThemeProvider';
+import { ExactAlarmPermissionBanner } from '@/components/ExactAlarmPermission';
 import { fontFamilies } from '@/constants/theme';
+import { MEDICATION_COLOR_OPTIONS } from '@/src/constants/medicationColors';
 import {
   getAllMedications,
   getActiveMedications,
@@ -31,7 +36,7 @@ import {
   type MedicationForm,
 } from '@/src/database/medicationRepository';
 import {
-  getDoseLogsForDate,
+  getDoseLogsForRange,
   getDoseById,
   markDoseTaken,
   recordAsNeededDose,
@@ -49,6 +54,7 @@ import {
   startOfLocalDay,
   startOfLocalWeek,
 } from '@/src/utils/localDate';
+import { getVisibleScheduledDoses } from '@/src/utils/reminderVisibility';
 
 const FORM_LABELS: Record<MedicationForm, string> = {
   tablet: 'Comprimido',
@@ -128,9 +134,11 @@ export default function TodayScreen() {
     try {
       const weekEnd = addLocalDays(weekStart, 6);
       const currentDate = formatLocalDate(new Date());
-      await generateDoseLogsForRange(weekStart, weekEnd);
+      await generateDoseLogsForRange(weekStart, weekEnd, {
+        updateExistingPending: false,
+      });
       const [logs, allMedications, activeMedications] = await Promise.all([
-        getDoseLogsForDate(selectedDate),
+        getDoseLogsForRange(weekStart, addLocalDays(weekEnd, 1)),
         getAllMedications(),
         getActiveMedications(),
       ]);
@@ -166,13 +174,20 @@ export default function TodayScreen() {
     } finally {
       if (request === requestId.current) setLoading(false);
     }
-  }, [selectedDate, weekStart]);
+  }, [weekStart]);
 
   useFocusEffect(
     useCallback(() => {
+      const appStateSubscription = AppState.addEventListener(
+        'change',
+        (state) => {
+          if (state === 'active') void loadDay();
+        }
+      );
       void loadDay();
       return () => {
         requestId.current += 1;
+        appStateSubscription.remove();
       };
     }, [loadDay])
   );
@@ -181,22 +196,47 @@ export default function TodayScreen() {
     () => new Map(medications.map((medication) => [medication.id, medication])),
     [medications]
   );
-  const scheduledDoses = useMemo(
+  const selectedDoseLogs = useMemo(
     () =>
       doseLogs.filter(
         (dose) =>
-          medicationById.get(dose.medication_id)?.frequency_type !== 'as_needed'
+          formatLocalDate(new Date(dose.scheduled_at)) === selectedDateKey
       ),
-    [doseLogs, medicationById]
+    [doseLogs, selectedDateKey]
+  );
+  const scheduledDoses = useMemo(
+    () => getVisibleScheduledDoses(selectedDoseLogs, medicationById),
+    [selectedDoseLogs, medicationById]
   );
   const sosLogs = useMemo(
     () =>
-      doseLogs.filter(
+      selectedDoseLogs.filter(
         (dose) =>
+          dose.medication_id !== null &&
           medicationById.get(dose.medication_id)?.frequency_type === 'as_needed'
       ),
-    [doseLogs, medicationById]
+    [selectedDoseLogs, medicationById]
   );
+  const completedScheduledDateKeys = useMemo(() => {
+    const dailyStatus = new Map<string, { total: number; taken: number }>();
+    const todayDateKey = formatLocalDate(new Date());
+
+    for (const dose of getVisibleScheduledDoses(doseLogs, medicationById)) {
+      const dateKey = formatLocalDate(new Date(dose.scheduled_at));
+      if (dateKey > todayDateKey) continue;
+
+      const status = dailyStatus.get(dateKey) ?? { total: 0, taken: 0 };
+      status.total += 1;
+      if (dose.status === 'taken') status.taken += 1;
+      dailyStatus.set(dateKey, status);
+    }
+
+    return new Set(
+      Array.from(dailyStatus, ([dateKey, status]) =>
+        status.total > 0 && status.taken === status.total ? dateKey : null
+      ).filter((dateKey): dateKey is string => dateKey !== null)
+    );
+  }, [doseLogs, medicationById]);
   const doseGroups = useMemo(() => {
     const groups = new Map<string, DoseLog[]>();
 
@@ -217,6 +257,19 @@ export default function TodayScreen() {
     (dose) => dose.status === 'skipped'
   ).length;
   const hasCurrentData = !loading && !loadError;
+  const allScheduledRemindersDisabled =
+    medications.some(
+      (medication) =>
+        medication.active === 1 &&
+        medication.frequency_type !== 'as_needed'
+    ) &&
+    medications
+      .filter(
+        (medication) =>
+          medication.active === 1 &&
+          medication.frequency_type !== 'as_needed'
+      )
+      .every((medication) => medication.reminders_enabled !== 1);
   const progress =
     !hasCurrentData || scheduledDoses.length === 0
       ? null
@@ -254,6 +307,15 @@ export default function TodayScreen() {
   async function changeDoseStatus(dose: DoseLog): Promise<void> {
     setBusyDoseId(dose.id);
 
+    if (dose.status === 'taken') {
+      updateDoseLog({
+        ...dose,
+        status: 'pending',
+        taken_at: null,
+        stock_deducted: 0,
+      });
+    }
+
     try {
       if (dose.status === 'taken') {
         await undoDoseTaken(dose.id);
@@ -282,6 +344,7 @@ export default function TodayScreen() {
             ? refreshError.message
             : 'Error desconocido.';
       }
+      if (!updatedDose) updateDoseLog(dose);
 
       if (updatedDose?.status === 'taken' && dose.status !== 'taken') {
         setFeedback(
@@ -303,6 +366,48 @@ export default function TodayScreen() {
     }
 
     setBusyDoseId(null);
+  }
+
+  function getStockWarning(
+    medication: Medication,
+    unitsRequired: number
+  ): string | null {
+    if (medication.track_stock !== 1) return null;
+
+    const available = Math.max(medication.stock_quantity, 0);
+    if (available === 0) {
+      return 'El stock está agotado. Podés registrar la toma igualmente; no se descontarán unidades.';
+    }
+    if (available < unitsRequired) {
+      return `Stock insuficiente: hay ${formatQuantity(
+        available
+      )} unidades y la toma requiere ${formatQuantity(
+        unitsRequired
+      )}. Si continuás, se descontarán solo las unidades disponibles.`;
+    }
+
+    return null;
+  }
+
+  function requestScheduledDoseTaken(dose: DoseLog): void {
+    const medication = dose.medication_id
+      ? medicationById.get(dose.medication_id)
+      : undefined;
+    if (!medication) return;
+    const warning = getStockWarning(medication, dose.units_per_dose);
+
+    if (!warning) {
+      void changeDoseStatus(dose);
+      return;
+    }
+
+    Alert.alert('Aviso de stock', warning, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Registrar toma',
+        onPress: () => void changeDoseStatus(dose),
+      },
+    ]);
   }
 
   async function registerAsNeededDose(
@@ -331,7 +436,7 @@ export default function TodayScreen() {
         throw new Error('La toma SOS se guardó, pero no pudo recuperarse.');
       }
       updateDoseLog(dose);
-      setFeedback('Toma SOS registrada y stock actualizado.');
+      setFeedback('Toma SOS registrada.');
     } catch (error) {
       setFeedback(
         error instanceof Error
@@ -341,6 +446,29 @@ export default function TodayScreen() {
     }
 
     setBusySosMedicationId(null);
+  }
+
+  function requestAsNeededDose(medication: AsNeededMedication): void {
+    const template = medication.doseTemplate;
+    const warning = template
+      ? getStockWarning(
+          medication.medication,
+          template.units_per_dose
+        )
+      : null;
+
+    if (!warning) {
+      void registerAsNeededDose(medication);
+      return;
+    }
+
+    Alert.alert('Aviso de stock', warning, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Registrar toma',
+        onPress: () => void registerAsNeededDose(medication),
+      },
+    ]);
   }
 
   return (
@@ -363,6 +491,7 @@ export default function TodayScreen() {
         }
         rightAccessory={<ThemeModeSelector />}
       />
+      <ExactAlarmPermissionBanner />
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
@@ -389,16 +518,23 @@ export default function TodayScreen() {
             const dateKey = formatLocalDate(date);
             const selected = dateKey === selectedDateKey;
             const weekday = (date.getDay() + 6) % 7;
+            const dayComplete =
+              dateKey <= todayKey && completedScheduledDateKeys.has(dateKey);
+            const accessibilityLabel = new Intl.DateTimeFormat('es', {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+            }).format(date);
 
             return (
               <Pressable
                 key={dateKey}
                 accessibilityRole="button"
-                accessibilityLabel={new Intl.DateTimeFormat('es', {
-                  weekday: 'long',
-                  day: 'numeric',
-                  month: 'long',
-                }).format(date)}
+                accessibilityLabel={
+                  dayComplete
+                    ? `${accessibilityLabel}, todas las dosis tomadas`
+                    : accessibilityLabel
+                }
                 accessibilityState={{ selected }}
                 onPress={() => setSelectedDate(startOfLocalDay(date))}
                 style={[
@@ -434,6 +570,13 @@ export default function TodayScreen() {
                 >
                   {date.getDate()}
                 </Text>
+                {dayComplete ? (
+                  <MaterialCommunityIcons
+                    name="check-bold"
+                    size={11}
+                    color={palette.googleGreen}
+                  />
+                ) : null}
               </Pressable>
             );
           })}
@@ -484,7 +627,11 @@ export default function TodayScreen() {
         ) : scheduledDoses.length === 0 ? (
           <EmptyState
             icon="calendar-blank-outline"
-            title="No hay dosis programadas para este día."
+            title={
+              allScheduledRemindersDisabled
+                ? 'Sin recordatorios para este día'
+                : 'No hay dosis programadas para este día.'
+            }
           />
         ) : (
           <View style={styles.groups}>
@@ -499,11 +646,14 @@ export default function TodayScreen() {
                   {group.time}
                 </Text>
                 {group.doses.map((dose) => {
-                  const medication = medicationById.get(dose.medication_id);
+                  const medication = dose.medication_id
+                    ? medicationById.get(dose.medication_id)
+                    : undefined;
                   if (!medication) return null;
 
+                  const isTaken = dose.status === 'taken';
                   const statusLabel =
-                    dose.status === 'taken'
+                    isTaken
                       ? `Tomada${dose.taken_at ? ` · ${formatTime(new Date(dose.taken_at))}` : ''}`
                       : dose.status === 'skipped'
                         ? 'Omitida'
@@ -515,27 +665,59 @@ export default function TodayScreen() {
                       elevation={1}
                       style={[
                         styles.doseCard,
-                        { backgroundColor: palette.surfaceCard },
+                        {
+                          backgroundColor: isTaken
+                            ? palette.surfaceContainer
+                            : palette.surfaceCard,
+                        },
                       ]}
                     >
                       <View style={styles.doseCardHeader}>
                         <View
                           style={[
-                            styles.doseIcon,
-                            { backgroundColor: palette.surfaceContainer },
+                            styles.medicationIconStack,
+                            { opacity: isTaken ? 0.4 : 1 },
                           ]}
                         >
-                          <MaterialCommunityIcons
-                            name={FORM_ICONS[medication.form]}
-                            size={22}
-                            color={palette.primary}
+                          <View
+                            style={[
+                              styles.doseIcon,
+                              {
+                                backgroundColor: isTaken
+                                  ? palette.surfaceVariant
+                                  : palette.surfaceContainer,
+                              },
+                            ]}
+                          >
+                            <MaterialCommunityIcons
+                              name={FORM_ICONS[medication.form]}
+                              size={22}
+                              color={
+                                isTaken
+                                  ? palette.outline
+                                  : MEDICATION_COLOR_OPTIONS[
+                                      medication.color
+                                    ].hex
+                              }
+                            />
+                          </View>
+                          <MedicationColorIndicator
+                            color={medication.color}
+                            secondaryColor={medication.secondary_color}
+                            size={18}
+                            style={styles.colorBadge}
                           />
                         </View>
                         <View style={styles.doseDetails}>
                           <Text
                             style={[
                               styles.medicationName,
-                              { color: palette.textPrimary },
+                              {
+                                color: isTaken
+                                  ? palette.textSecondary
+                                  : palette.textPrimary,
+                              },
+                              isTaken && styles.takenMedicationName,
                             ]}
                           >
                             {medication.name}
@@ -543,7 +725,11 @@ export default function TodayScreen() {
                           <Text
                             style={[
                               styles.doseDescription,
-                              { color: palette.textSecondary },
+                              {
+                                color: isTaken
+                                  ? palette.outline
+                                  : palette.textSecondary,
+                              },
                             ]}
                           >
                             {formatQuantity(dose.dose_amount)} {dose.dose_unit}
@@ -554,7 +740,11 @@ export default function TodayScreen() {
                           <Text
                             style={[
                               styles.doseDescription,
-                              { color: palette.textSecondary },
+                              {
+                                color: isTaken
+                                  ? palette.outline
+                                  : palette.textSecondary,
+                              },
                             ]}
                           >
                             {FORM_LABELS[medication.form]} · {statusLabel}
@@ -565,7 +755,7 @@ export default function TodayScreen() {
                         <Button
                           mode="contained-tonal"
                           icon="check"
-                          onPress={() => void changeDoseStatus(dose)}
+                          onPress={() => requestScheduledDoseTaken(dose)}
                           loading={busyDoseId === dose.id}
                           disabled={busyDoseId !== null}
                         >
@@ -619,16 +809,28 @@ export default function TodayScreen() {
                     ]}
                   >
                     <View style={styles.doseCardHeader}>
-                      <View
-                        style={[
-                          styles.doseIcon,
-                          { backgroundColor: palette.surfaceContainer },
-                        ]}
-                      >
-                        <MaterialCommunityIcons
-                          name={FORM_ICONS[item.medication.form]}
-                          size={22}
-                          color={palette.primary}
+                      <View style={styles.medicationIconStack}>
+                        <View
+                          style={[
+                            styles.doseIcon,
+                            { backgroundColor: palette.surfaceContainer },
+                          ]}
+                        >
+                          <MaterialCommunityIcons
+                            name={FORM_ICONS[item.medication.form]}
+                            size={22}
+                            color={
+                              MEDICATION_COLOR_OPTIONS[
+                                item.medication.color
+                              ].hex
+                            }
+                          />
+                        </View>
+                        <MedicationColorIndicator
+                          color={item.medication.color}
+                          secondaryColor={item.medication.secondary_color}
+                          size={18}
+                          style={styles.colorBadge}
                         />
                       </View>
                       <View style={styles.doseDetails}>
@@ -685,7 +887,7 @@ export default function TodayScreen() {
                     <Button
                       mode="contained-tonal"
                       icon="plus"
-                      onPress={() => void registerAsNeededDose(item)}
+                      onPress={() => requestAsNeededDose(item)}
                       loading={busySosMedicationId === item.medication.id}
                       disabled={
                         busySosMedicationId !== null ||
@@ -713,6 +915,15 @@ export default function TodayScreen() {
           </>
         ) : null}
       </ScrollView>
+      <FAB
+        icon="plus"
+        label="Agregar medicamento"
+        accessibilityLabel="Agregar medicamento"
+        mode="elevated"
+        color={palette.onPrimary}
+        style={[styles.addMedicationFab, { backgroundColor: palette.primary }]}
+        onPress={() => router.push('/medicamento/nuevo')}
+      />
       <Snackbar
         visible={Boolean(feedback)}
         onDismiss={() => setFeedback('')}
@@ -731,7 +942,12 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 20,
-    paddingBottom: 24,
+    paddingBottom: 96,
+  },
+  addMedicationFab: {
+    position: 'absolute',
+    right: 16,
+    bottom: 16,
   },
   weekHeader: {
     minHeight: 38,
@@ -826,6 +1042,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  medicationIconStack: {
+    position: 'relative',
+  },
+  colorBadge: {
+    position: 'absolute',
+    right: -4,
+    bottom: -3,
+  },
   doseDetails: {
     flex: 1,
   },
@@ -833,6 +1057,9 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.semiBold,
     fontSize: 15,
     lineHeight: 21,
+  },
+  takenMedicationName: {
+    textDecorationLine: 'line-through',
   },
   doseDescription: {
     fontFamily: fontFamilies.regular,

@@ -12,8 +12,8 @@ import 'react-native-reanimated';
 import '../src/services/notificationActions';
 
 import { AppThemeProvider, useAppTheme } from '@/components/AppThemeProvider';
+import { ExactAlarmPermissionProvider } from '@/components/ExactAlarmPermission';
 import { SystemBars } from '@/components/SystemBars';
-import { initializeMedicationApp } from '../src/services/appInitialization';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -43,12 +43,6 @@ export default function RootLayout() {
     if (fontError) throw fontError;
   }, [fontError]);
 
-  useEffect(() => {
-    void initializeMedicationApp().catch((initializationError: unknown) => {
-      console.error('No se pudo inicializar la lógica de medicamentos:', initializationError);
-    });
-  }, []);
-
   const handleThemeReady = useCallback(() => {
     setThemeReady(true);
   }, []);
@@ -76,18 +70,20 @@ function RootLayoutNav() {
   return (
     <>
       <SystemBars />
-      <Stack
-        screenOptions={{
-          contentStyle: { backgroundColor: palette.background },
-        }}
-      >
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
-        <Stack.Screen
-          name="medicamento/nuevo"
-          options={{ headerShown: false, presentation: 'modal' }}
-        />
-      </Stack>
+      <ExactAlarmPermissionProvider>
+        <Stack
+          screenOptions={{
+            contentStyle: { backgroundColor: palette.background },
+          }}
+        >
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+          <Stack.Screen
+            name="medicamento/nuevo"
+            options={{ headerShown: false, presentation: 'modal' }}
+          />
+        </Stack>
+      </ExactAlarmPermissionProvider>
     </>
   );
 }

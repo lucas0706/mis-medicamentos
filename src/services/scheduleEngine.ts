@@ -1,8 +1,19 @@
-import { getDatabase } from '../database/database';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import {
+  getDatabase,
+  withDatabaseTransaction,
+} from '../database/database';
+import {
+  fromStoredFrequency,
+  type MedicationFrequency,
+  type MedicationFrequencyCycle,
+  type StoredMedicationFrequency,
+} from '../database/medicationFrequency';
+import { isReminderEnabledAt } from '../utils/reminderVisibility';
 
 export interface MedicationScheduleCandidate {
   id: string;
-  frequency_type: 'daily' | 'interval' | 'specific_days' | 'as_needed';
+  frequency_type: MedicationFrequency;
   interval_hours: number | null;
   start_date: string | null;
   end_date: string | null;
@@ -13,6 +24,7 @@ export interface ScheduleCandidate {
   id: string;
   medication_id: string;
   weekday: number | null;
+  day_of_month: number | null;
   hour: number;
   minute: number;
   dose_amount: number;
@@ -31,6 +43,11 @@ export interface DoseScheduleCandidate {
 
 interface MedicationRow extends MedicationScheduleCandidate {
   name: string;
+  frequency_type: StoredMedicationFrequency;
+  frequency_cycle: MedicationFrequencyCycle;
+  reminders_enabled: number;
+  reminders_enabled_since: string | null;
+  reminder_suspension_reason: 'none' | 'manual' | 'stock';
 }
 
 type ScheduleRow = ScheduleCandidate;
@@ -139,15 +156,29 @@ export function isDoseOnCurrentSchedule(
 
   if (medication.frequency_type === 'daily') {
     return medicationSchedules.some(
-      (schedule) => schedule.weekday === null && doseMatches(schedule)
+      (schedule) =>
+        schedule.weekday === null &&
+        schedule.day_of_month === null &&
+        doseMatches(schedule)
     );
   }
 
-  if (medication.frequency_type === 'specific_days') {
+  if (
+    medication.frequency_type === 'specific_days' ||
+    medication.frequency_type === 'weekly'
+  ) {
     const weekday = isoWeekday(scheduledAt);
     return medicationSchedules.some(
       (schedule) =>
         schedule.weekday === weekday && doseMatches(schedule)
+    );
+  }
+
+  if (medication.frequency_type === 'monthly') {
+    const dayOfMonth = scheduledAt.getDate();
+    return medicationSchedules.some(
+      (schedule) =>
+        schedule.day_of_month === dayOfMonth && doseMatches(schedule)
     );
   }
 
@@ -178,17 +209,18 @@ export function isDoseOnCurrentSchedule(
 }
 
 async function insertDose(
+  transaction: SQLiteDatabase,
   medicationId: string,
   schedule: ScheduleCandidate,
-  scheduledAt: Date
+  scheduledAt: Date,
+  updateExistingPending: boolean
 ): Promise<boolean> {
-  const db = await getDatabase();
   const id = `${Date.now().toString(36)}-${Math.random()
     .toString(36)
     .slice(2, 11)}`;
   const now = new Date().toISOString();
 
-  const existingDose = await db.getFirstAsync<{
+  const existingDose = await transaction.getFirstAsync<{
     id: string;
     status: 'pending' | 'taken' | 'skipped';
   }>(
@@ -200,8 +232,8 @@ async function insertDose(
   );
 
   if (existingDose) {
-    if (existingDose.status === 'pending') {
-      await db.runAsync(
+    if (existingDose.status === 'pending' && updateExistingPending) {
+      await transaction.runAsync(
         `UPDATE dose_logs
          SET dose_amount = ?,
              dose_unit = ?,
@@ -219,7 +251,7 @@ async function insertDose(
     return false;
   }
 
-  const result = await db.runAsync(
+  const result = await transaction.runAsync(
     `INSERT OR IGNORE INTO dose_logs (
       id,
       medication_id,
@@ -245,9 +277,14 @@ async function insertDose(
   return result.changes > 0;
 }
 
+export interface DoseGenerationOptions {
+  updateExistingPending?: boolean;
+}
+
 export async function generateDoseLogsForRange(
   startDate: Date,
-  endDate: Date
+  endDate: Date,
+  options: DoseGenerationOptions = {}
 ): Promise<GenerationResult> {
   if (!isValidDate(startDate) || !isValidDate(endDate)) {
     throw new Error('El rango de fechas contiene una fecha inválida.');
@@ -270,17 +307,21 @@ export async function generateDoseLogsForRange(
   };
 
   const medications = await db.getAllAsync<MedicationRow>(
-    `SELECT id, name, frequency_type, interval_hours,
-            start_date, end_date, active
+    `SELECT id, name, frequency_type, frequency_cycle, interval_hours,
+            start_date, end_date, active, reminders_enabled,
+            reminders_enabled_since, reminder_suspension_reason
      FROM medications
      WHERE active = 1
-       AND frequency_type != 'as_needed'`
+       AND frequency_type != 'as_needed'
+       AND reminders_enabled = 1
+       AND reminder_suspension_reason = 'none'`
   );
+  const updateExistingPending = options.updateExistingPending ?? true;
 
   const schedulesByMedication = new Map<string, ScheduleRow[]>();
 
   const schedules = await db.getAllAsync<ScheduleRow>(
-    `SELECT id, medication_id, weekday, hour, minute,
+    `SELECT id, medication_id, weekday, day_of_month, hour, minute,
             dose_amount, dose_unit, units_per_dose, enabled
      FROM medication_schedules
      WHERE enabled = 1`
@@ -292,8 +333,12 @@ export async function generateDoseLogsForRange(
     schedulesByMedication.set(schedule.medication_id, current);
   }
 
-  await db.withTransactionAsync(async () => {
+  await withDatabaseTransaction(db, async (transaction) => {
     for (const medication of medications) {
+      const frequency = fromStoredFrequency(
+        medication.frequency_type,
+        medication.frequency_cycle
+      );
       const medicationSchedules =
         schedulesByMedication.get(medication.id) ?? [];
 
@@ -349,9 +394,10 @@ export async function generateDoseLogsForRange(
 
       if (finalStart >= finalEnd) continue;
 
-      if (medication.frequency_type === 'daily') {
+      if (frequency === 'daily') {
         const dailySchedules = medicationSchedules.filter(
-          (schedule) => schedule.weekday === null
+          (schedule) =>
+            schedule.weekday === null && schedule.day_of_month === null
         );
 
         if (dailySchedules.length === 0) {
@@ -373,7 +419,24 @@ export async function generateDoseLogsForRange(
               schedule.minute
             );
 
-            if (await insertDose(medication.id, schedule, scheduledAt)) {
+            if (
+              !isReminderEnabledAt(
+                medication,
+                scheduledAt.toISOString()
+              )
+            ) {
+              continue;
+            }
+
+            if (
+              await insertDose(
+                transaction,
+                medication.id,
+                schedule,
+                scheduledAt,
+                updateExistingPending
+              )
+            ) {
               result.created++;
             } else {
               result.alreadyExisting++;
@@ -382,7 +445,7 @@ export async function generateDoseLogsForRange(
         }
       }
 
-      if (medication.frequency_type === 'specific_days') {
+      if (frequency === 'specific_days' || frequency === 'weekly') {
         const specificSchedules = medicationSchedules.filter(
           (schedule) => schedule.weekday !== null
         );
@@ -412,7 +475,24 @@ export async function generateDoseLogsForRange(
               schedule.minute
             );
 
-            if (await insertDose(medication.id, schedule, scheduledAt)) {
+            if (
+              !isReminderEnabledAt(
+                medication,
+                scheduledAt.toISOString()
+              )
+            ) {
+              continue;
+            }
+
+            if (
+              await insertDose(
+                transaction,
+                medication.id,
+                schedule,
+                scheduledAt,
+                updateExistingPending
+              )
+            ) {
               result.created++;
             } else {
               result.alreadyExisting++;
@@ -421,7 +501,62 @@ export async function generateDoseLogsForRange(
         }
       }
 
-      if (medication.frequency_type === 'interval') {
+      if (frequency === 'monthly') {
+        const monthlySchedules = medicationSchedules.filter(
+          (schedule) => schedule.day_of_month !== null
+        );
+
+        if (monthlySchedules.length === 0) {
+          result.skippedMedications.push(
+            `${medication.name}: no tiene días del mes configurados`
+          );
+          continue;
+        }
+
+        for (
+          const day = new Date(finalStart);
+          day < finalEnd;
+          day.setDate(day.getDate() + 1)
+        ) {
+          const dayOfMonth = day.getDate();
+          const matchingSchedules = monthlySchedules.filter(
+            (schedule) => schedule.day_of_month === dayOfMonth
+          );
+
+          for (const schedule of matchingSchedules) {
+            const scheduledAt = buildScheduledDate(
+              day,
+              schedule.hour,
+              schedule.minute
+            );
+
+            if (
+              !isReminderEnabledAt(
+                medication,
+                scheduledAt.toISOString()
+              )
+            ) {
+              continue;
+            }
+
+            if (
+              await insertDose(
+                transaction,
+                medication.id,
+                schedule,
+                scheduledAt,
+                updateExistingPending
+              )
+            ) {
+              result.created++;
+            } else {
+              result.alreadyExisting++;
+            }
+          }
+        }
+      }
+
+      if (frequency === 'interval') {
         const interval = medication.interval_hours;
 
         if (
@@ -468,11 +603,25 @@ export async function generateDoseLogsForRange(
         while (occurrence < finalEnd.getTime()) {
           const scheduledAt = new Date(occurrence);
 
-          if (await insertDose(
-            medication.id,
-            anchorSchedule,
-            scheduledAt
-          )) {
+          if (
+            !isReminderEnabledAt(
+              medication,
+              scheduledAt.toISOString()
+            )
+          ) {
+            occurrence += intervalMilliseconds;
+            continue;
+          }
+
+          if (
+            await insertDose(
+              transaction,
+              medication.id,
+              anchorSchedule,
+              scheduledAt,
+              updateExistingPending
+            )
+          ) {
             result.created++;
           } else {
             result.alreadyExisting++;

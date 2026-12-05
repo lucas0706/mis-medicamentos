@@ -1,27 +1,39 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import type { NotificationRequest } from 'expo-notifications';
-import { getDatabase } from '../database/database';
+import {
+  getDatabase,
+  withDatabaseTransaction,
+} from '../database/database';
+import {
+  fromStoredFrequency,
+  type MedicationFrequencyCycle,
+  type StoredMedicationFrequency,
+} from '../database/medicationFrequency';
 import {
   generateDoseLogsForRange,
   isDoseOnCurrentSchedule,
   type DoseScheduleCandidate,
-  type MedicationScheduleCandidate,
   type ScheduleCandidate,
 } from './scheduleEngine';
+import { isReminderEnabledAt } from '../utils/reminderVisibility';
 import {
   cancelMedicationReminder,
+  getMedicationReminderChannelId,
   scheduleMedicationReminder,
 } from './notificationService';
 
 interface PendingDoseRow extends DoseScheduleCandidate {
   id: string;
   medication_name: string;
-  frequency_type: MedicationScheduleCandidate['frequency_type'];
+  frequency_type: StoredMedicationFrequency;
+  frequency_cycle: MedicationFrequencyCycle;
   interval_hours: number | null;
   start_date: string | null;
   end_date: string | null;
   active: number;
+  reminders_enabled: number;
+  reminders_enabled_since: string | null;
 }
 
 interface ReminderRow {
@@ -39,6 +51,10 @@ export interface ReminderSyncResult {
   cancelled: number;
   errors: string[];
   warnings: string[];
+}
+
+export interface ReminderSyncOptions {
+  updateExistingPendingDoses?: boolean;
 }
 
 function generateId(): string {
@@ -69,16 +85,26 @@ function formatDose(dose: PendingDoseRow): string {
 
 function platformReminderMatchesDose(
   notification: NotificationRequest | undefined,
-  dose: PendingDoseRow
+  dose: PendingDoseRow,
+  expectedChannelId: string | null
 ): boolean {
   const data = notification?.content.data;
+  const trigger = notification?.trigger;
+  const channelId =
+    trigger &&
+    typeof trigger === 'object' &&
+    'channelId' in trigger &&
+    typeof trigger.channelId === 'string'
+      ? trigger.channelId
+      : null;
 
   return (
     notification?.content.title === `Hora de tomar ${dose.medication_name}` &&
     notification.content.body === `Dosis: ${formatDose(dose)}` &&
     data?.medicationId === dose.medication_id &&
     data?.doseId === dose.id &&
-    data?.scheduledAt === dose.scheduled_at
+    data?.scheduledAt === dose.scheduled_at &&
+    (expectedChannelId === null || channelId === expectedChannelId)
   );
 }
 
@@ -92,17 +118,19 @@ async function updateReminderStatus(
 ): Promise<void> {
   const db = await getDatabase();
 
-  await db.runAsync(
-    `UPDATE notification_reminders
-     SET status = ?
-     WHERE id = ?
-       AND notification_id = ?
-       AND status = ?`,
-    status,
-    reminder.id,
-    reminder.notification_id,
-    reminder.status
-  );
+  await withDatabaseTransaction(db, async (transaction) => {
+    await transaction.runAsync(
+      `UPDATE notification_reminders
+       SET status = ?
+       WHERE id = ?
+         AND notification_id = ?
+         AND status = ?`,
+      status,
+      reminder.id,
+      reminder.notification_id,
+      reminder.status
+    );
+  });
 }
 
 async function cancelReminderRow(
@@ -153,50 +181,91 @@ async function saveScheduledReminder(
   const db = await getDatabase();
   const now = new Date().toISOString();
 
-  if (existingReminder) {
-    const result = await db.runAsync(
-      `UPDATE notification_reminders
-       SET medication_id = ?,
-           notification_id = ?,
-           scheduled_at = ?,
-           status = 'scheduled'
-       WHERE id = ?
-         AND notification_id = ?
-         AND status = ?`,
+  return withDatabaseTransaction(db, async (transaction) => {
+    if (existingReminder) {
+      const result = await transaction.runAsync(
+        `UPDATE notification_reminders
+         SET medication_id = ?,
+             notification_id = ?,
+             scheduled_at = ?,
+             status = 'scheduled'
+         WHERE id = ?
+           AND notification_id = ?
+           AND status = ?
+           AND EXISTS (
+             SELECT 1
+             FROM dose_logs AS doses
+             INNER JOIN medications
+               ON medications.id = doses.medication_id
+             WHERE doses.id = ?
+               AND doses.medication_id = ?
+               AND doses.status = 'pending'
+               AND medications.active = 1
+               AND medications.reminders_enabled = 1
+               AND medications.reminder_suspension_reason = 'none'
+               AND (
+                 medications.reminders_enabled_since IS NULL
+                 OR doses.scheduled_at > medications.reminders_enabled_since
+               )
+           )`,
+        dose.medication_id,
+        notificationId,
+        scheduledAt.toISOString(),
+        existingReminder.id,
+        existingReminder.notification_id,
+        existingReminder.status,
+        dose.id,
+        dose.medication_id
+      );
+
+      return result.changes > 0;
+    }
+
+    const result = await transaction.runAsync(
+      `INSERT OR IGNORE INTO notification_reminders (
+        id,
+        medication_id,
+        dose_id,
+        notification_id,
+        scheduled_at,
+        reminder_type,
+        status,
+        created_at
+      )
+       SELECT ?, ?, ?, ?, ?, 'dose', 'scheduled', ?
+       WHERE EXISTS (
+         SELECT 1
+         FROM dose_logs AS doses
+         INNER JOIN medications
+           ON medications.id = doses.medication_id
+         WHERE doses.id = ?
+           AND doses.medication_id = ?
+           AND doses.status = 'pending'
+           AND medications.active = 1
+           AND medications.reminders_enabled = 1
+           AND medications.reminder_suspension_reason = 'none'
+           AND (
+             medications.reminders_enabled_since IS NULL
+             OR doses.scheduled_at > medications.reminders_enabled_since
+           )
+       )`,
+      generateId(),
       dose.medication_id,
+      dose.id,
       notificationId,
       scheduledAt.toISOString(),
-      existingReminder.id,
-      existingReminder.notification_id,
-      existingReminder.status
+      now,
+      dose.id,
+      dose.medication_id
     );
 
     return result.changes > 0;
-  }
-
-  const result = await db.runAsync(
-    `INSERT OR IGNORE INTO notification_reminders (
-      id,
-      medication_id,
-      dose_id,
-      notification_id,
-      scheduled_at,
-      reminder_type,
-      status,
-      created_at
-    ) VALUES (?, ?, ?, ?, ?, 'dose', 'scheduled', ?)`,
-    generateId(),
-    dose.medication_id,
-    dose.id,
-    notificationId,
-    scheduledAt.toISOString(),
-    now
-  );
-
-  return result.changes > 0;
+  });
 }
 
-export async function syncMedicationReminders(): Promise<ReminderSyncResult> {
+export async function syncMedicationReminders(
+  options: ReminderSyncOptions = {}
+): Promise<ReminderSyncResult> {
   const result: ReminderSyncResult = {
     scheduled: 0,
     alreadyScheduled: 0,
@@ -210,8 +279,11 @@ export async function syncMedicationReminders(): Promise<ReminderSyncResult> {
     return result;
   }
 
+  const expectedChannelId = await getMedicationReminderChannelId();
   const { start, end } = getSevenDayRange();
-  const generation = await generateDoseLogsForRange(start, end);
+  const generation = await generateDoseLogsForRange(start, end, {
+    updateExistingPending: options.updateExistingPendingDoses,
+  });
   result.warnings.push(...generation.skippedMedications);
 
   const db = await getDatabase();
@@ -229,15 +301,20 @@ export async function syncMedicationReminders(): Promise<ReminderSyncResult> {
        doses.dose_unit,
        doses.units_per_dose,
        medications.frequency_type,
+       medications.frequency_cycle,
        medications.interval_hours,
        medications.start_date,
        medications.end_date,
-       medications.active
+       medications.active,
+       medications.reminders_enabled,
+       medications.reminders_enabled_since
      FROM dose_logs AS doses
      INNER JOIN medications
        ON medications.id = doses.medication_id
      WHERE doses.status = 'pending'
        AND medications.active = 1
+       AND medications.reminders_enabled = 1
+       AND medications.reminder_suspension_reason = 'none'
        AND doses.scheduled_at >= ?
        AND doses.scheduled_at < ?
      ORDER BY doses.scheduled_at ASC`,
@@ -246,24 +323,29 @@ export async function syncMedicationReminders(): Promise<ReminderSyncResult> {
   );
 
   const schedules = await db.getAllAsync<ScheduleCandidate>(
-    `SELECT id, medication_id, weekday, hour, minute,
+    `SELECT id, medication_id, weekday, day_of_month, hour, minute,
             dose_amount, dose_unit, units_per_dose, enabled
      FROM medication_schedules
      WHERE enabled = 1`
   );
-  const pendingDoses = pendingDosesInRange.filter((dose) =>
-    isDoseOnCurrentSchedule(
-      dose,
-      {
-        id: dose.medication_id,
-        frequency_type: dose.frequency_type,
-        interval_hours: dose.interval_hours,
-        start_date: dose.start_date,
-        end_date: dose.end_date,
-        active: dose.active,
-      },
-      schedules
-    )
+  const pendingDoses = pendingDosesInRange.filter(
+    (dose) =>
+      isReminderEnabledAt(dose, dose.scheduled_at) &&
+      isDoseOnCurrentSchedule(
+        dose,
+        {
+          id: dose.medication_id,
+          frequency_type: fromStoredFrequency(
+            dose.frequency_type,
+            dose.frequency_cycle
+          ),
+          interval_hours: dose.interval_hours,
+          start_date: dose.start_date,
+          end_date: dose.end_date,
+          active: dose.active,
+        },
+        schedules
+      )
   );
 
   const permissions = await Notifications.getPermissionsAsync();
@@ -320,7 +402,8 @@ export async function syncMedicationReminders(): Promise<ReminderSyncResult> {
       reminder.status === 'scheduled' &&
       platformReminderMatchesDose(
         platformNotificationsById.get(reminder.notification_id),
-        dose
+        dose,
+        expectedChannelId
       )
     ) {
       currentReminderIds.add(reminder.notification_id);
@@ -376,7 +459,8 @@ export async function syncMedicationReminders(): Promise<ReminderSyncResult> {
       existingReminder?.status === 'scheduled' &&
       platformReminderMatchesDose(
         platformNotificationsById.get(existingReminder.notification_id),
-        dose
+        dose,
+        expectedChannelId
       ) &&
       existingReminder.scheduled_at === dose.scheduled_at
     ) {
@@ -422,9 +506,10 @@ export async function syncMedicationReminders(): Promise<ReminderSyncResult> {
 }
 
 export async function syncMedicationRemindersAfterChange(
-  changeDescription: string
-): Promise<void> {
-  const result = await syncMedicationReminders();
+  changeDescription: string,
+  options: ReminderSyncOptions = {}
+): Promise<ReminderSyncResult> {
+  const result = await syncMedicationReminders(options);
   if (result.errors.length > 0) {
     console.error(
       `No se pudieron sincronizar recordatorios después de ${changeDescription}:`,
@@ -437,6 +522,7 @@ export async function syncMedicationRemindersAfterChange(
       result.warnings
     );
   }
+  return result;
 }
 
 export async function cancelDoseReminder(doseId: string): Promise<void> {
@@ -473,12 +559,14 @@ export async function completeDoseReminder(
     await cancelMedicationReminder(id);
   }
 
-  await db.runAsync(
-    `UPDATE notification_reminders
-     SET status = 'completed'
-     WHERE dose_id = ? AND status IN ('scheduled', 'delivered')`,
-    doseId
-  );
+  await withDatabaseTransaction(db, async (transaction) => {
+    await transaction.runAsync(
+      `UPDATE notification_reminders
+       SET status = 'completed'
+       WHERE dose_id = ? AND status IN ('scheduled', 'delivered')`,
+      doseId
+    );
+  });
 }
 
 export async function snoozeDoseReminder(
@@ -511,25 +599,38 @@ export async function snoozeDoseReminder(
        doses.dose_unit,
        doses.units_per_dose,
        medications.frequency_type,
+       medications.frequency_cycle,
        medications.interval_hours,
        medications.start_date,
        medications.end_date,
-       medications.active
+       medications.active,
+       medications.reminders_enabled,
+       medications.reminders_enabled_since
      FROM dose_logs AS doses
      INNER JOIN medications ON medications.id = doses.medication_id
      WHERE doses.id = ?
        AND doses.status = 'pending'
-       AND medications.active = 1`,
+       AND medications.active = 1
+       AND medications.reminders_enabled = 1
+       AND (
+         medications.reminders_enabled_since IS NULL
+         OR doses.scheduled_at > medications.reminders_enabled_since
+       )
+       AND medications.reminder_suspension_reason = 'none'`,
     doseId
   );
 
-  if (!dose || dose.medication_id !== reminder.medication_id) {
+  if (
+    !dose ||
+    dose.medication_id !== reminder.medication_id ||
+    !isReminderEnabledAt(dose, dose.scheduled_at)
+  ) {
     await cancelReminderByNotificationId(originalNotificationId);
     return false;
   }
 
   const schedules = await db.getAllAsync<ScheduleCandidate>(
-    `SELECT id, medication_id, weekday, hour, minute,
+    `SELECT id, medication_id, weekday, day_of_month, hour, minute,
             dose_amount, dose_unit, units_per_dose, enabled
      FROM medication_schedules
      WHERE medication_id = ? AND enabled = 1`,
@@ -540,7 +641,10 @@ export async function snoozeDoseReminder(
       dose,
       {
         id: dose.medication_id,
-        frequency_type: dose.frequency_type,
+        frequency_type: fromStoredFrequency(
+          dose.frequency_type,
+          dose.frequency_cycle
+        ),
         interval_hours: dose.interval_hours,
         start_date: dose.start_date,
         end_date: dose.end_date,
@@ -571,8 +675,8 @@ export async function snoozeDoseReminder(
 
   let updated = false;
   try {
-    await db.withTransactionAsync(async () => {
-      const result = await db.runAsync(
+    await withDatabaseTransaction(db, async (transaction) => {
+      const result = await transaction.runAsync(
         `UPDATE notification_reminders
          SET notification_id = ?,
              scheduled_at = ?,
@@ -588,6 +692,12 @@ export async function snoozeDoseReminder(
              WHERE doses.id = ?
                AND doses.status = 'pending'
                AND medications.active = 1
+               AND medications.reminders_enabled = 1
+               AND medications.reminder_suspension_reason = 'none'
+               AND (
+                 medications.reminders_enabled_since IS NULL
+                 OR doses.scheduled_at > medications.reminders_enabled_since
+               )
            )`,
         newNotificationId,
         scheduledAt.toISOString(),
@@ -616,6 +726,8 @@ export async function snoozeDoseReminder(
 export async function cancelMedicationReminders(
   medicationId: string
 ): Promise<void> {
+  if (Platform.OS === 'web') return;
+
   const db = await getDatabase();
 
   const reminders = await db.getAllAsync<ReminderRow>(
@@ -625,7 +737,22 @@ export async function cancelMedicationReminders(
     medicationId
   );
 
+  const trackedNotificationIds = new Set(
+    reminders.map((reminder) => reminder.notification_id)
+  );
+
   for (const reminder of reminders) {
     await cancelReminderRow(reminder);
+  }
+
+  const scheduledNotifications =
+    await Notifications.getAllScheduledNotificationsAsync();
+  for (const notification of scheduledNotifications) {
+    if (
+      notification.content.data?.medicationId === medicationId &&
+      !trackedNotificationIds.has(notification.identifier)
+    ) {
+      await cancelMedicationReminder(notification.identifier);
+    }
   }
 }

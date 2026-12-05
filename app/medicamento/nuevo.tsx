@@ -1,36 +1,56 @@
-import { useRef, useState, type ComponentProps } from 'react';
 import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
+import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type ScrollViewInstance,
+  type ViewInstance,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Button,
   Chip,
   HelperText,
   IconButton,
+  Menu,
   Snackbar,
+  Switch as PaperSwitch,
   TextInput as PaperTextInput,
 } from 'react-native-paper';
 
 import type { AppColorScheme } from '@/constants/Colors';
 import { fontFamilies } from '@/constants/theme';
+import { MedicationColorIndicator } from '@/components/MedicationColorIndicator';
 import { useAppTheme } from '@/components/AppThemeProvider';
 import { SectionHeader } from '@/components/SectionHeader';
 import {
+  MEDICATION_COLOR_CHOICES,
+  MEDICATION_COLOR_OPTIONS,
+} from '@/src/constants/medicationColors';
+import {
   createMedication,
   deleteMedication,
+  getMedicationById,
+  updateMedication,
   type MedicationColor,
   type MedicationForm,
   type MedicationFrequency,
 } from '@/src/database/medicationRepository';
 import {
+  getSchedulesForMedication,
   replaceMedicationSchedules,
   type MedicationScheduleInput,
 } from '@/src/database/scheduleRepository';
@@ -39,15 +59,18 @@ import { formatLocalDate, parseLocalDate } from '@/src/utils/localDate';
 interface ScheduleDraft {
   key: number;
   weekday: number | null;
+  dayOfMonth: number | null;
   time: string;
   doseAmount: string;
   doseUnit: string;
+  doseUnitCustom: boolean;
   unitsPerDose: string;
 }
 
 interface DoseDraft {
   doseAmount: string;
   doseUnit: string;
+  doseUnitCustom: boolean;
   unitsPerDose: string;
 }
 
@@ -56,7 +79,13 @@ type FieldProps = Omit<
   'error'
 > & {
   fieldError?: string;
+  fieldKey: string;
+  onInputRef: (field: string, instance: InputRef | null) => void;
+  onContainerRef: (field: string, instance: ContainerRef | null) => void;
 };
+
+type InputRef = { focus: unknown };
+type ContainerRef = ViewInstance;
 
 const FORM_OPTIONS: {
   value: MedicationForm;
@@ -71,27 +100,41 @@ const FORM_OPTIONS: {
   { value: 'sachet', label: 'Sobre', icon: 'package-variant-closed' },
 ];
 
-const COLOR_OPTIONS: {
-  value: MedicationColor;
-  color: string;
-  label: string;
-}[] = [
-  { value: 'white', color: '#FFFFFF', label: 'Blanco' },
-  { value: 'blue', color: '#A8C7FA', label: 'Azul' },
-  { value: 'green', color: '#34A853', label: 'Verde' },
-  { value: 'red', color: '#EA4335', label: 'Rojo' },
-  { value: 'yellow', color: '#FBBC05', label: 'Amarillo' },
-  { value: 'purple', color: '#AF52DE', label: 'Violeta' },
-];
-
 const FREQUENCY_OPTIONS: {
   value: MedicationFrequency;
   label: string;
+  description: string;
 }[] = [
-  { value: 'daily', label: 'Diaria' },
-  { value: 'interval', label: 'Cada X horas' },
-  { value: 'specific_days', label: 'Días específicos' },
-  { value: 'as_needed', label: 'A demanda (SOS)' },
+  {
+    value: 'daily',
+    label: 'Todos los días',
+    description: 'Repetir la toma cada día.',
+  },
+  {
+    value: 'interval',
+    label: 'Cada X horas',
+    description: 'Definir un intervalo desde una hora inicial.',
+  },
+  {
+    value: 'specific_days',
+    label: 'Días específicos',
+    description: 'Elegir los días y horarios de cada toma.',
+  },
+  {
+    value: 'weekly',
+    label: 'Semanal',
+    description: 'Repetir en días elegidos de cada semana.',
+  },
+  {
+    value: 'monthly',
+    label: 'Mensual',
+    description: 'Repetir en días elegidos de cada mes.',
+  },
+  {
+    value: 'as_needed',
+    label: 'A demanda (SOS)',
+    description: 'Registrar cada toma cuando sea necesaria.',
+  },
 ];
 
 const WEEKDAYS = [
@@ -102,6 +145,18 @@ const WEEKDAYS = [
   { value: 5, label: 'V' },
   { value: 6, label: 'S' },
   { value: 7, label: 'D' },
+];
+
+const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => index + 1);
+
+const DOSE_UNIT_OPTIONS = [
+  'mg',
+  'g',
+  'mcg',
+  'ml',
+  'gotas',
+  'UI',
+  'unidades',
 ];
 
 const FORM_LABELS: Record<MedicationForm, string> = {
@@ -117,6 +172,8 @@ const FREQUENCY_LABELS: Record<MedicationFrequency, string> = {
   daily: 'Diaria',
   interval: 'Cada X horas',
   specific_days: 'Días específicos',
+  weekly: 'Semanal',
+  monthly: 'Mensual',
   as_needed: 'A demanda (SOS)',
 };
 
@@ -124,11 +181,17 @@ function createEmptySchedule(key: number): ScheduleDraft {
   return {
     key,
     weekday: null,
+    dayOfMonth: null,
     time: '',
     doseAmount: '',
     doseUnit: '',
+    doseUnitCustom: false,
     unitsPerDose: '',
   };
+}
+
+function isLiquidForm(form: MedicationForm): boolean {
+  return form === 'drops' || form === 'syrup';
 }
 
 function parsePositiveNumber(value: string): number | null {
@@ -149,18 +212,62 @@ function parseTime(value: string): { hour: number; minute: number } | null {
   return { hour: Number(match[1]), minute: Number(match[2]) };
 }
 
+function formatArgentineDate(date: Date): string {
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const year = String(date.getFullYear()).padStart(4, '0');
+  return `${day}/${month}/${year}`;
+}
+
+function formatArgentineDateInput(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+function parseArgentineDate(value: string): Date | null {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
+  if (!match) return null;
+
+  const [, day, month, year] = match;
+  return parseLocalDate(`${year}-${month}-${day}`);
+}
+
+function formatStoredDate(value: string | null): string {
+  if (!value) return '';
+  const parsed = parseLocalDate(value);
+  return parsed ? formatArgentineDate(parsed) : '';
+}
+
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Error desconocido.';
 }
 
-function InputField({ fieldError, ...props }: FieldProps) {
+function InputField({
+  fieldError,
+  fieldKey,
+  onInputRef,
+  onContainerRef,
+  ...inputProps
+}: FieldProps) {
+  const inputRef = useCallback(
+    (instance: InputRef | null) => onInputRef(fieldKey, instance),
+    [fieldKey, onInputRef]
+  );
+  const containerRef = useCallback(
+    (instance: ContainerRef | null) => onContainerRef(fieldKey, instance),
+    [fieldKey, onContainerRef]
+  );
+
   return (
-    <View style={styles.field}>
+    <View ref={containerRef} style={styles.field}>
       <PaperTextInput
         mode="outlined"
         dense
         error={Boolean(fieldError)}
-        {...props}
+        ref={inputRef}
+        {...inputProps}
       />
       {fieldError ? (
         <HelperText type="error" visible>
@@ -171,19 +278,92 @@ function InputField({ fieldError, ...props }: FieldProps) {
   );
 }
 
+interface DoseUnitSelectorProps {
+  value: string;
+  custom: boolean;
+  fieldError?: string;
+  onSelect: (unit: string, custom: boolean) => void;
+}
+
+function DoseUnitSelector({
+  value,
+  custom,
+  fieldError,
+  onSelect,
+}: DoseUnitSelectorProps) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <View style={[styles.field, styles.unitSelector]}>
+      <Menu
+        visible={visible}
+        onDismiss={() => setVisible(false)}
+        anchor={
+          <Button
+            mode="outlined"
+            icon="menu-down"
+            accessibilityLabel="Seleccionar unidad farmacológica"
+            style={styles.unitSelectorButton}
+            onPress={() => setVisible(true)}
+          >
+            {custom ? 'Personalizada' : value || 'Elegir unidad'}
+          </Button>
+        }
+      >
+        {DOSE_UNIT_OPTIONS.map((unit) => (
+          <Menu.Item
+            key={unit}
+            title={unit}
+            onPress={() => {
+              setVisible(false);
+              onSelect(unit, false);
+            }}
+          />
+        ))}
+        <Menu.Item
+          title="Otra unidad"
+          onPress={() => {
+            setVisible(false);
+            onSelect('', true);
+          }}
+        />
+      </Menu>
+      {!custom && fieldError ? (
+        <HelperText type="error" visible>
+          {fieldError}
+        </HelperText>
+      ) : null}
+    </View>
+  );
+}
+
 export default function NewMedicationScreen() {
   const { palette, colorScheme } = useAppTheme();
+  const { medicationId: medicationIdParam } =
+    useLocalSearchParams<{ medicationId?: string }>();
+  const medicationId =
+    typeof medicationIdParam === 'string' ? medicationIdParam : undefined;
   const stylesForTheme = getStyles(colorScheme);
   const nextScheduleKey = useRef(1);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const inputRefs = useRef(new Map<string, InputRef>());
+  const containerRefs = useRef(new Map<string, ContainerRef>());
   const [name, setName] = useState('');
   const [dosage, setDosage] = useState('');
   const [notes, setNotes] = useState('');
   const [form, setForm] = useState<MedicationForm>('tablet');
   const [color, setColor] = useState<MedicationColor>('white');
+  const [secondaryColor, setSecondaryColor] =
+    useState<MedicationColor | null>(null);
+  const [selectingSecondaryColor, setSelectingSecondaryColor] =
+    useState(false);
+  const [trackStock, setTrackStock] = useState(true);
+  const [suspendRemindersOnEmptyStock, setSuspendRemindersOnEmptyStock] =
+    useState(false);
   const [stock, setStock] = useState('');
   const [threshold, setThreshold] = useState('5');
   const [startDate, setStartDate] = useState(() =>
-    formatLocalDate(new Date())
+    formatArgentineDate(new Date())
   );
   const [endDate, setEndDate] = useState('');
   const [frequency, setFrequency] =
@@ -195,11 +375,115 @@ export default function NewMedicationScreen() {
   const [sosDose, setSosDose] = useState<DoseDraft>({
     doseAmount: '',
     doseUnit: '',
+    doseUnitCustom: false,
     unitsPerDose: '',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loadingMedication, setLoadingMedication] = useState(
+    Boolean(medicationId)
+  );
+  const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!medicationId) {
+      return;
+    }
+
+    const id = medicationId;
+    let active = true;
+    async function loadMedication(): Promise<void> {
+      setLoadingMedication(true);
+      setLoadError('');
+
+      try {
+        const [medication, existingSchedules] = await Promise.all([
+          getMedicationById(id),
+          getSchedulesForMedication(id),
+        ]);
+        if (!medication) {
+          throw new Error('No se encontró el medicamento para editar.');
+        }
+        if (!active) return;
+
+        setName(medication.name);
+        setDosage(medication.dosage);
+        setNotes(medication.notes ?? '');
+        setForm(medication.form);
+        setColor(medication.color);
+        setSecondaryColor(medication.secondary_color ?? null);
+        setTrackStock(medication.track_stock === 1);
+        setSuspendRemindersOnEmptyStock(
+          medication.suspend_reminders_on_empty_stock === 1
+        );
+        setStock(
+          medication.track_stock === 1
+            ? String(medication.stock_quantity)
+            : ''
+        );
+        setThreshold(String(medication.low_stock_threshold));
+        setStartDate(formatStoredDate(medication.start_date));
+        setEndDate(formatStoredDate(medication.end_date));
+        setFrequency(medication.frequency_type);
+        setIntervalHours(
+          medication.interval_hours === null
+            ? ''
+            : String(medication.interval_hours)
+        );
+
+        const activeSchedules = existingSchedules
+          .filter((schedule) => schedule.enabled === 1)
+          .map((schedule, index): ScheduleDraft => ({
+            key: index,
+            weekday: schedule.weekday,
+            dayOfMonth: schedule.day_of_month,
+            time: `${String(schedule.hour).padStart(2, '0')}:${String(
+              schedule.minute
+            ).padStart(2, '0')}`,
+            doseAmount: String(schedule.dose_amount),
+            doseUnit: schedule.dose_unit,
+            doseUnitCustom: !DOSE_UNIT_OPTIONS.includes(schedule.dose_unit),
+            unitsPerDose: String(schedule.units_per_dose),
+          }));
+
+        if (medication.frequency_type === 'as_needed') {
+          const template = existingSchedules.find(
+            (schedule) => schedule.enabled === 0
+          );
+          if (template) {
+            setSosDose({
+              doseAmount: String(template.dose_amount),
+              doseUnit: template.dose_unit,
+              doseUnitCustom: !DOSE_UNIT_OPTIONS.includes(template.dose_unit),
+              unitsPerDose: String(template.units_per_dose),
+            });
+          }
+          setSchedules([createEmptySchedule(0)]);
+          nextScheduleKey.current = 1;
+        } else {
+          const loadedSchedules =
+            activeSchedules.length > 0
+              ? activeSchedules
+              : [createEmptySchedule(0)];
+          setSchedules(loadedSchedules);
+          nextScheduleKey.current =
+            Math.max(...loadedSchedules.map((schedule) => schedule.key)) + 1;
+        }
+        setErrors({});
+      } catch (error) {
+        if (active) setLoadError(getErrorMessage(error));
+      } finally {
+        if (active) setLoadingMedication(false);
+      }
+    }
+
+    void loadMedication();
+    return () => {
+      active = false;
+    };
+  }, [medicationId, loadAttempt]);
 
   function updateSchedule(
     key: number,
@@ -215,6 +499,7 @@ export default function NewMedicationScreen() {
   function addSchedule(): void {
     const key = nextScheduleKey.current++;
     setSchedules((current) => [...current, createEmptySchedule(key)]);
+    clearFieldError('scheduleCount');
   }
 
   function removeSchedule(key: number): void {
@@ -230,15 +515,240 @@ export default function NewMedicationScreen() {
     });
   }
 
+  function clearFieldError(field: string): void {
+    setErrors((current) => {
+      if (!(field in current)) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
+  const registerInputRef = useCallback(
+    (field: string, instance: InputRef | null) => {
+      if (instance) inputRefs.current.set(field, instance);
+      else inputRefs.current.delete(field);
+    },
+    []
+  );
+
+  const registerContainerRef = useCallback(
+    (field: string, instance: ContainerRef | null) => {
+      if (instance) containerRefs.current.set(field, instance);
+      else containerRefs.current.delete(field);
+    },
+    []
+  );
+
+  function getFocusableFieldKeys(): string[] {
+    const fields = ['name', 'dosage', 'notes'];
+    if (trackStock) fields.push('stock', 'threshold');
+    fields.push('startDate', 'endDate');
+
+    if (frequency === 'interval') fields.push('intervalHours');
+    if (frequency === 'as_needed') {
+      fields.push('sosAmount');
+      if (sosDose.doseUnitCustom) fields.push('sosUnit');
+      fields.push('sosUnits');
+    } else {
+      for (const schedule of schedules) {
+        const prefix = `schedule-${schedule.key}`;
+        fields.push(`${prefix}-time`, `${prefix}-amount`);
+        if (schedule.doseUnitCustom) fields.push(`${prefix}-unit`);
+        fields.push(`${prefix}-units`);
+      }
+    }
+
+    return fields;
+  }
+
+  function isFieldValueValid(field: string): boolean {
+    if (field === 'name') return Boolean(name.trim());
+    if (field === 'dosage') return Boolean(dosage.trim());
+    if (field === 'stock') return parseNonNegativeNumber(stock) !== null;
+    if (field === 'threshold') {
+      return parseNonNegativeNumber(threshold) !== null;
+    }
+    if (field === 'startDate') {
+      const start = parseArgentineDate(startDate);
+      const end = endDate.trim() ? parseArgentineDate(endDate) : null;
+      return Boolean(start && (!end || end >= start));
+    }
+    if (field === 'endDate') {
+      const end = endDate.trim() ? parseArgentineDate(endDate) : null;
+      const start = parseArgentineDate(startDate);
+      return !endDate.trim() || Boolean(end && start && end >= start);
+    }
+    if (field === 'intervalHours') {
+      const interval = Number(intervalHours);
+      return Number.isInteger(interval) && interval > 0;
+    }
+    if (field === 'sosAmount') {
+      return parsePositiveNumber(sosDose.doseAmount) !== null;
+    }
+    if (field === 'sosUnit') return Boolean(sosDose.doseUnit.trim());
+    if (field === 'sosUnits') {
+      return parsePositiveNumber(sosDose.unitsPerDose) !== null;
+    }
+
+    const scheduleField =
+      /^schedule-(\d+)-(time|amount|unit|units|weekday|month-day)$/.exec(
+        field
+      );
+    if (!scheduleField) return true;
+
+    const scheduleKey = Number(scheduleField[1]);
+    const schedule = schedules.find((item) => item.key === scheduleKey);
+    if (!schedule) return true;
+
+    switch (scheduleField[2]) {
+      case 'time': {
+        if (!parseTime(schedule.time)) return false;
+        const scheduleDay =
+          frequency === 'monthly'
+            ? schedule.dayOfMonth
+            : frequency === 'weekly' || frequency === 'specific_days'
+              ? schedule.weekday
+              : null;
+        return !schedules.some(
+          (item) =>
+            item.key !== schedule.key &&
+            (frequency === 'monthly'
+              ? item.dayOfMonth === scheduleDay
+              : item.weekday === scheduleDay) &&
+            item.time === schedule.time
+        );
+      }
+      case 'amount':
+        return parsePositiveNumber(schedule.doseAmount) !== null;
+      case 'unit':
+        return Boolean(schedule.doseUnit.trim());
+      case 'units':
+        return parsePositiveNumber(schedule.unitsPerDose) !== null;
+      case 'weekday':
+        return (
+          (frequency !== 'specific_days' && frequency !== 'weekly') ||
+          schedule.weekday !== null
+        );
+      case 'month-day':
+        return frequency !== 'monthly' || schedule.dayOfMonth !== null;
+      default:
+        return true;
+    }
+  }
+
+  function getKeyboardProps(field: string) {
+    const fields = getFocusableFieldKeys();
+    const nextField = fields[fields.indexOf(field) + 1];
+    return {
+      fieldKey: field,
+      // React invokes these only when the native input/container refs attach or detach.
+      // eslint-disable-next-line react-hooks/refs
+      onInputRef: registerInputRef,
+      // eslint-disable-next-line react-hooks/refs
+      onContainerRef: registerContainerRef,
+      returnKeyType: nextField ? 'next' as const : 'done' as const,
+      submitBehavior: nextField ? 'submit' as const : 'blurAndSubmit' as const,
+      onSubmitEditing: () => {
+        if (isFieldValueValid(field)) clearFieldError(field);
+        if (!nextField) {
+          Keyboard.dismiss();
+          return;
+        }
+
+        // This handler runs on keyboard submission, after the native refs attach.
+        // eslint-disable-next-line react-hooks/refs
+        const input = inputRefs.current.get(nextField);
+        // eslint-disable-next-line react-hooks/refs
+        const container = containerRefs.current.get(nextField);
+        if (!input || !container || typeof input.focus !== 'function') return;
+
+        input.focus();
+        requestAnimationFrame(() => {
+          // Measure after focus so the keyboard-adjusted viewport is current.
+          // eslint-disable-next-line react-hooks/refs
+          const scrollView = scrollViewRef.current;
+          if (!scrollView) return;
+          container.measureLayout(
+            scrollView,
+            (_x, y) => {
+              scrollView.scrollTo({ y: Math.max(y - 24, 0), animated: true });
+            },
+            () => {
+              scrollView.scrollToEnd({ animated: true });
+            }
+          );
+        });
+      },
+    };
+  }
+
+  function selectScheduleDoseUnit(
+    key: number,
+    doseUnit: string,
+    doseUnitCustom: boolean
+  ): void {
+    updateSchedule(key, { doseUnit, doseUnitCustom });
+    if (doseUnit.trim()) clearFieldError(`schedule-${key}-unit`);
+  }
+
+  function renderColorChoices(
+    selectedColor: MedicationColor | null,
+    onSelect: (nextColor: MedicationColor) => void,
+    excludedColor?: MedicationColor
+  ) {
+    return (
+      <View style={styles.colorRow}>
+        {MEDICATION_COLOR_CHOICES.map((option) => {
+          const disabled = option.value === excludedColor;
+
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="radio"
+              accessibilityLabel={option.label}
+              accessibilityState={{
+                checked: selectedColor === option.value,
+                disabled,
+              }}
+              disabled={disabled}
+              onPress={() => onSelect(option.value)}
+              style={[
+                styles.colorOption,
+                selectedColor === option.value && {
+                  borderColor: palette.primary,
+                },
+                disabled && { opacity: 0.4 },
+              ]}
+            >
+              <View
+                style={[
+                  styles.colorSwatch,
+                  { backgroundColor: option.hex },
+                  option.value === 'white' && {
+                    borderColor: palette.outline,
+                  },
+                ]}
+              />
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  }
+
   function validate(): {
     medicationInput: {
       name: string;
       dosage: string;
       form: MedicationForm;
       color: MedicationColor;
+      secondary_color: MedicationColor | null;
       notes: string | null;
-      stock_quantity: number;
-      low_stock_threshold: number;
+      track_stock: boolean;
+      suspend_reminders_on_empty_stock: boolean;
+      stock_quantity?: number;
+      low_stock_threshold?: number;
       start_date: string;
       end_date: string | null;
       frequency_type: MedicationFrequency;
@@ -247,26 +757,30 @@ export default function NewMedicationScreen() {
     scheduleInputs: MedicationScheduleInput[] | null;
   } {
     const nextErrors: Record<string, string> = {};
-    const parsedStart = parseLocalDate(startDate);
-    const parsedEnd = endDate ? parseLocalDate(endDate) : null;
-    const parsedStock = parseNonNegativeNumber(stock);
-    const parsedThreshold = parseNonNegativeNumber(threshold);
+    const parsedStart = parseArgentineDate(startDate);
+    const parsedEnd = endDate.trim()
+      ? parseArgentineDate(endDate)
+      : null;
+    const parsedStock = trackStock ? parseNonNegativeNumber(stock) : null;
+    const parsedThreshold = trackStock
+      ? parseNonNegativeNumber(threshold)
+      : null;
 
     if (!name.trim()) nextErrors.name = 'Ingresa el nombre del medicamento.';
     if (!dosage.trim()) {
       nextErrors.dosage = 'Ingresa la concentración o dosis descriptiva.';
     }
-    if (parsedStock === null) {
+    if (trackStock && parsedStock === null) {
       nextErrors.stock = 'Ingresa un stock igual o mayor que cero.';
     }
-    if (parsedThreshold === null) {
+    if (trackStock && parsedThreshold === null) {
       nextErrors.threshold = 'Ingresa un umbral igual o mayor que cero.';
     }
     if (!parsedStart) {
-      nextErrors.startDate = 'Usa una fecha válida con formato AAAA-MM-DD.';
+      nextErrors.startDate = 'Ingresa una fecha real con formato DD/MM/AAAA.';
     }
-    if (endDate && !parsedEnd) {
-      nextErrors.endDate = 'Usa una fecha válida con formato AAAA-MM-DD.';
+    if (endDate.trim() && !parsedEnd) {
+      nextErrors.endDate = 'Ingresa una fecha real con formato DD/MM/AAAA.';
     }
     if (parsedStart && parsedEnd && parsedEnd < parsedStart) {
       nextErrors.endDate =
@@ -335,14 +849,24 @@ export default function NewMedicationScreen() {
           nextErrors[`${prefix}-units`] = 'Debe ser mayor que cero.';
         }
         if (
-          frequency === 'specific_days' &&
+          (frequency === 'specific_days' || frequency === 'weekly') &&
           schedule.weekday === null
         ) {
           nextErrors[`${prefix}-weekday`] = 'Selecciona un día.';
         }
+        if (frequency === 'monthly' && schedule.dayOfMonth === null) {
+          nextErrors[`${prefix}-month-day`] =
+            'Selecciona un día del mes.';
+        }
 
         if (time) {
-          const uniqueKey = `${schedule.weekday ?? 'daily'}-${schedule.time}`;
+          const scheduleDay =
+            frequency === 'monthly'
+              ? `month-${schedule.dayOfMonth ?? ''}`
+              : frequency === 'weekly' || frequency === 'specific_days'
+                ? `weekday-${schedule.weekday ?? ''}`
+                : 'daily';
+          const uniqueKey = `${scheduleDay}-${schedule.time}`;
           if (seenScheduleKeys.has(uniqueKey)) {
             nextErrors[`${prefix}-time`] =
               'Ya existe un horario para ese día y hora.';
@@ -353,7 +877,11 @@ export default function NewMedicationScreen() {
         if (time && amount !== null && units !== null && schedule.doseUnit.trim()) {
           scheduleInputs.push({
             weekday:
-              frequency === 'specific_days' ? schedule.weekday : null,
+              frequency === 'specific_days' || frequency === 'weekly'
+                ? schedule.weekday
+                : null,
+            day_of_month:
+              frequency === 'monthly' ? schedule.dayOfMonth : null,
             hour: time.hour,
             minute: time.minute,
             dose_amount: amount,
@@ -369,19 +897,23 @@ export default function NewMedicationScreen() {
       return { medicationInput: null, scheduleInputs: null };
     }
 
-    if (parsedStock === null || parsedThreshold === null) {
-      return { medicationInput: null, scheduleInputs: null };
-    }
-
     return {
       medicationInput: {
         name: name.trim(),
         dosage: dosage.trim(),
         form,
         color,
+        secondary_color: secondaryColor,
         notes: notes.trim() || null,
-        stock_quantity: parsedStock,
-        low_stock_threshold: parsedThreshold,
+        track_stock: trackStock,
+        suspend_reminders_on_empty_stock:
+          trackStock && suspendRemindersOnEmptyStock,
+        ...(trackStock && parsedStock !== null && parsedThreshold !== null
+          ? {
+              stock_quantity: parsedStock,
+              low_stock_threshold: parsedThreshold,
+            }
+          : {}),
         start_date: formatLocalDate(parsedStart),
         end_date: parsedEnd ? formatLocalDate(parsedEnd) : null,
         frequency_type: frequency,
@@ -399,25 +931,35 @@ export default function NewMedicationScreen() {
     setSaveError('');
 
     try {
-      const medicationId = await createMedication(validated.medicationInput);
-
-      try {
-        await replaceMedicationSchedules(
+      if (medicationId) {
+        await updateMedication(
           medicationId,
+          validated.medicationInput,
           validated.scheduleInputs
         );
-      } catch (scheduleError) {
+      } else {
+        const newMedicationId = await createMedication(
+          validated.medicationInput
+        );
+
         try {
-          await deleteMedication(medicationId);
-        } catch (cleanupError) {
+          await replaceMedicationSchedules(
+            newMedicationId,
+            validated.scheduleInputs
+          );
+        } catch (scheduleError) {
+          try {
+            await deleteMedication(newMedicationId);
+          } catch (cleanupError) {
+            throw new Error(
+              `No se pudieron guardar los horarios y tampoco se pudo revertir el medicamento creado. Verifica Botiquín. Error de horarios: ${getErrorMessage(scheduleError)}. Error de reversión: ${getErrorMessage(cleanupError)}`
+            );
+          }
+
           throw new Error(
-            `No se pudieron guardar los horarios y tampoco se pudo revertir el medicamento creado. Verifica Botiquín. Error de horarios: ${getErrorMessage(scheduleError)}. Error de reversión: ${getErrorMessage(cleanupError)}`
+            `No se guardaron los horarios. El medicamento se revirtió para evitar un registro incompleto. ${getErrorMessage(scheduleError)}`
           );
         }
-
-        throw new Error(
-          `No se guardaron los horarios. El medicamento se revirtió para evitar un registro incompleto. ${getErrorMessage(scheduleError)}`
-        );
       }
 
       router.back();
@@ -428,13 +970,109 @@ export default function NewMedicationScreen() {
     }
   }
 
+  function setFrequencySelection(nextFrequency: MedicationFrequency): void {
+    setFrequency(nextFrequency);
+    setErrors((current) => {
+      const next = { ...current };
+      for (const field of Object.keys(next)) {
+        if (field === 'intervalHours' && nextFrequency !== 'interval') {
+          delete next[field];
+        }
+        if (field.startsWith('sos') && nextFrequency !== 'as_needed') {
+          delete next[field];
+        }
+        if (field.startsWith('schedule-') && nextFrequency === 'as_needed') {
+          delete next[field];
+        }
+        if (
+          field.endsWith('-weekday') &&
+          nextFrequency !== 'specific_days' &&
+          nextFrequency !== 'weekly'
+        ) {
+          delete next[field];
+        }
+        if (
+          field.endsWith('-month-day') &&
+          nextFrequency !== 'monthly'
+        ) {
+          delete next[field];
+        }
+        if (
+          field === 'scheduleCount' &&
+          (nextFrequency === 'as_needed' ||
+            (nextFrequency !== 'interval' && schedules.length > 0))
+        ) {
+          delete next[field];
+        }
+      }
+      return next;
+    });
+  }
+
+  if (medicationId && loadingMedication) {
+    return (
+      <SafeAreaView
+        style={[stylesForTheme.container, { backgroundColor: palette.background }]}
+        edges={['top', 'left', 'right', 'bottom']}
+      >
+        <SectionHeader
+          title="Editar medicamento"
+          rightAccessory={
+            <IconButton
+              icon="close"
+              accessibilityLabel="Cerrar formulario"
+              onPress={() => router.back()}
+            />
+          }
+        />
+        <View style={styles.loadingMedication}>
+          <ActivityIndicator
+            color={palette.primary}
+            accessibilityLabel="Cargando medicamento"
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (medicationId && loadError) {
+    return (
+      <SafeAreaView
+        style={[stylesForTheme.container, { backgroundColor: palette.background }]}
+        edges={['top', 'left', 'right', 'bottom']}
+      >
+        <SectionHeader
+          title="Editar medicamento"
+          rightAccessory={
+            <IconButton
+              icon="close"
+              accessibilityLabel="Cerrar formulario"
+              onPress={() => router.back()}
+            />
+          }
+        />
+        <View style={styles.loadingMedication}>
+          <Text style={{ color: palette.textPrimary, textAlign: 'center' }}>
+            {loadError}
+          </Text>
+          <Button
+            mode="outlined"
+            onPress={() => setLoadAttempt((attempt) => attempt + 1)}
+          >
+            Reintentar
+          </Button>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView
       style={[stylesForTheme.container, { backgroundColor: palette.background }]}
       edges={['top', 'left', 'right', 'bottom']}
     >
       <SectionHeader
-        title="Nuevo medicamento"
+        title={medicationId ? 'Editar medicamento' : 'Nuevo medicamento'}
         rightAccessory={
           <IconButton
             icon="close"
@@ -446,14 +1084,16 @@ export default function NewMedicationScreen() {
       />
       <KeyboardAvoidingView
         style={styles.keyboard}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
+          ref={scrollViewRef}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
         >
           <Text style={stylesForTheme.sectionTitle}>Información básica</Text>
           <InputField
+            {...getKeyboardProps('name')}
             label="Nombre del medicamento"
             value={name}
             onChangeText={setName}
@@ -461,12 +1101,14 @@ export default function NewMedicationScreen() {
             autoCapitalize="sentences"
           />
           <InputField
+            {...getKeyboardProps('dosage')}
             label="Dosis o concentración descriptiva (ej. 500 mg)"
             value={dosage}
             onChangeText={setDosage}
             fieldError={errors.dosage}
           />
           <InputField
+            {...getKeyboardProps('notes')}
             label="Notas (opcional)"
             value={notes}
             onChangeText={setNotes}
@@ -490,88 +1132,242 @@ export default function NewMedicationScreen() {
           </View>
 
           <Text style={stylesForTheme.sectionTitle}>Color identificador</Text>
-          <View style={styles.colorRow}>
-            {COLOR_OPTIONS.map((option) => (
-              <Pressable
-                key={option.value}
-                accessibilityRole="radio"
-                accessibilityLabel={option.label}
-                accessibilityState={{ checked: color === option.value }}
-                onPress={() => setColor(option.value)}
-                style={[
-                  styles.colorOption,
-                  color === option.value && {
-                    borderColor: palette.primary,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.colorSwatch,
-                    { backgroundColor: option.color },
-                    option.value === 'white' && {
-                      borderColor: palette.outline,
-                    },
-                  ]}
-                />
-              </Pressable>
-            ))}
+          <Text style={stylesForTheme.helperText}>Color principal</Text>
+          {renderColorChoices(color, (nextColor) => {
+            setColor(nextColor);
+            if (nextColor === secondaryColor) {
+              setSecondaryColor(null);
+              setSelectingSecondaryColor(false);
+            }
+          })}
+          {secondaryColor !== null || selectingSecondaryColor ? (
+            <>
+              <Text style={stylesForTheme.helperText}>Segundo color</Text>
+              {renderColorChoices(
+                secondaryColor,
+                (nextColor) => {
+                  setSecondaryColor(nextColor);
+                  setSelectingSecondaryColor(false);
+                },
+                color
+              )}
+              {secondaryColor !== null ? (
+                <Button
+                  mode="text"
+                  icon="palette-swatch-outline"
+                  onPress={() => {
+                    setSecondaryColor(null);
+                    setSelectingSecondaryColor(false);
+                  }}
+                  compact
+                >
+                  Usar un solo color
+                </Button>
+              ) : (
+                <Button
+                  mode="text"
+                  onPress={() => setSelectingSecondaryColor(false)}
+                  compact
+                >
+                  Cancelar
+                </Button>
+              )}
+            </>
+          ) : (
+            <Button
+              mode="text"
+              icon="plus"
+              onPress={() => setSelectingSecondaryColor(true)}
+              compact
+            >
+              Agregar segundo color
+            </Button>
+          )}
+          <View style={styles.colorPreview}>
+            <MedicationColorIndicator
+              color={color}
+              secondaryColor={secondaryColor}
+              size={42}
+            />
+            <Text style={stylesForTheme.helperText}>
+              Previsualización: {MEDICATION_COLOR_OPTIONS[color].label}
+              {secondaryColor
+                ? ` y ${MEDICATION_COLOR_OPTIONS[secondaryColor].label}`
+                : ''}
+            </Text>
           </View>
 
           <Text style={stylesForTheme.sectionTitle}>Inventario</Text>
-          <View style={styles.twoColumns}>
-            <InputField
-              label="Stock inicial"
-              value={stock}
-              onChangeText={setStock}
-              fieldError={errors.stock}
-              keyboardType="decimal-pad"
-            />
-            <InputField
-              label="Avisar con"
-              value={threshold}
-              onChangeText={setThreshold}
-              fieldError={errors.threshold}
-              keyboardType="decimal-pad"
+          <View style={styles.stockToggleRow}>
+            <View style={styles.stockToggleText}>
+              <Text style={[stylesForTheme.cardTitle, { color: palette.textPrimary }]}>
+                Controlar stock
+              </Text>
+              <Text style={stylesForTheme.helperText}>
+                {trackStock
+                  ? 'Registrar y controlar las unidades disponibles.'
+                  : 'El inventario no se descontará ni generará alertas.'}
+              </Text>
+            </View>
+            <PaperSwitch
+              value={trackStock}
+              onValueChange={(enabled) => {
+                setTrackStock(enabled);
+                if (!enabled) {
+                  setErrors((current) => {
+                    const next = { ...current };
+                    delete next.stock;
+                    delete next.threshold;
+                    return next;
+                  });
+                }
+              }}
+              color={palette.primary}
+              accessibilityLabel="Controlar stock"
             />
           </View>
-          <Text style={stylesForTheme.helperText}>
-            Unidades de inventario disponibles y umbral para stock bajo.
-          </Text>
+          {trackStock ? (
+            <>
+              <View style={styles.twoColumns}>
+                <InputField
+                  {...getKeyboardProps('stock')}
+                  label={
+                    form === 'syrup' || form === 'drops'
+                      ? 'Stock inicial (frascos)'
+                      : 'Stock inicial (unidades)'
+                  }
+                  value={stock}
+                  onChangeText={setStock}
+                  fieldError={errors.stock}
+                  keyboardType="decimal-pad"
+                />
+                <InputField
+                  {...getKeyboardProps('threshold')}
+                  label={
+                    form === 'syrup' || form === 'drops'
+                      ? 'Avisar con (frascos)'
+                      : 'Avisar con (unidades)'
+                  }
+                  value={threshold}
+                  onChangeText={setThreshold}
+                  fieldError={errors.threshold}
+                  keyboardType="decimal-pad"
+                />
+              </View>
+              <Text style={stylesForTheme.helperText}>
+                {form === 'syrup' || form === 'drops'
+                  ? 'El inventario de presentaciones líquidas se expresa en frascos.'
+                  : 'Unidades de inventario disponibles y umbral para stock bajo.'}
+              </Text>
+              <View
+                style={[styles.stockToggleRow, { marginTop: 12 }]}
+              >
+                <View style={styles.stockToggleText}>
+                  <Text
+                    style={[
+                      stylesForTheme.cardTitle,
+                      { color: palette.textPrimary },
+                    ]}
+                  >
+                    Suspender recordatorios automáticamente cuando se agote el stock
+                  </Text>
+                  <Text style={stylesForTheme.helperText}>
+                    Si sigue activa, se reactivarán al agregar stock. Una
+                    suspensión manual no se quitará automáticamente. Desactivar
+                    esta opción quita la suspensión por stock.
+                  </Text>
+                </View>
+                <PaperSwitch
+                  value={suspendRemindersOnEmptyStock}
+                  onValueChange={setSuspendRemindersOnEmptyStock}
+                  color={palette.primary}
+                  accessibilityLabel="Suspender recordatorios automáticamente cuando se agote el stock"
+                />
+              </View>
+            </>
+          ) : null}
 
           <Text style={stylesForTheme.sectionTitle}>Vigencia</Text>
           <InputField
-            label="Fecha de inicio (AAAA-MM-DD)"
+            {...getKeyboardProps('startDate')}
+            label="Fecha de inicio (DD/MM/AAAA)"
             value={startDate}
-            onChangeText={setStartDate}
+            onChangeText={(value) =>
+              setStartDate(formatArgentineDateInput(value))
+            }
             fieldError={errors.startDate}
-            placeholder="AAAA-MM-DD"
-            keyboardType="numbers-and-punctuation"
+            placeholder="DD/MM/AAAA"
+            keyboardType="number-pad"
+            maxLength={10}
           />
           <InputField
-            label="Fecha de finalización (opcional)"
+            {...getKeyboardProps('endDate')}
+            label="Fecha de finalización (opcional, DD/MM/AAAA)"
             value={endDate}
-            onChangeText={setEndDate}
+            onChangeText={(value) =>
+              setEndDate(formatArgentineDateInput(value))
+            }
             fieldError={errors.endDate}
-            placeholder="AAAA-MM-DD"
-            keyboardType="numbers-and-punctuation"
+            placeholder="DD/MM/AAAA"
+            keyboardType="number-pad"
+            maxLength={10}
           />
 
           <Text style={stylesForTheme.sectionTitle}>Frecuencia</Text>
-          <View style={styles.optionRow}>
+          <View style={styles.frequencyOptions}>
             {FREQUENCY_OPTIONS.map((option) => (
-              <Chip
+              <Pressable
                 key={option.value}
-                selected={frequency === option.value}
-                onPress={() => setFrequency(option.value)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: frequency === option.value }}
+                onPress={() => setFrequencySelection(option.value)}
+                style={[
+                  styles.frequencyCard,
+                  {
+                    backgroundColor:
+                      frequency === option.value
+                        ? palette.primaryContainer
+                        : palette.surfaceCard,
+                    borderColor:
+                      frequency === option.value
+                        ? palette.primary
+                        : palette.outline,
+                  },
+                ]}
               >
-                {option.label}
-              </Chip>
+                <Text
+                  style={[
+                    styles.frequencyLabel,
+                    {
+                      color:
+                        frequency === option.value
+                          ? palette.onPrimaryContainer
+                          : palette.textPrimary,
+                    },
+                  ]}
+                >
+                  {option.label}
+                </Text>
+                <Text
+                  style={[
+                    styles.frequencyDescription,
+                    {
+                      color:
+                        frequency === option.value
+                          ? palette.onPrimaryContainer
+                          : palette.textSecondary,
+                    },
+                  ]}
+                >
+                  {option.description}
+                </Text>
+              </Pressable>
             ))}
           </View>
 
           {frequency === 'interval' ? (
             <InputField
+              {...getKeyboardProps('intervalHours')}
               label="Intervalo en horas"
               value={intervalHours}
               onChangeText={setIntervalHours}
@@ -587,10 +1383,12 @@ export default function NewMedicationScreen() {
               </Text>
               <Text style={stylesForTheme.helperText}>
                 Cantidad farmacológica y unidades de inventario que se
-                descontarán por cada registro.
+                descontarán por cada registro
+                {isLiquidForm(form) ? ' (frascos por toma)' : ''}.
               </Text>
               <View style={styles.twoColumns}>
                 <InputField
+                  {...getKeyboardProps('sosAmount')}
                   label="Cantidad farmacológica"
                   value={sosDose.doseAmount}
                   onChangeText={(doseAmount) =>
@@ -599,17 +1397,39 @@ export default function NewMedicationScreen() {
                   fieldError={errors.sosAmount}
                   keyboardType="decimal-pad"
                 />
-                <InputField
-                  label="Unidad (mg, mcg, ml...)"
+                <DoseUnitSelector
                   value={sosDose.doseUnit}
-                  onChangeText={(doseUnit) =>
-                    setSosDose((current) => ({ ...current, doseUnit }))
-                  }
+                  custom={sosDose.doseUnitCustom}
                   fieldError={errors.sosUnit}
+                  onSelect={(doseUnit, doseUnitCustom) => {
+                    setSosDose((current) => ({
+                      ...current,
+                      doseUnit,
+                      doseUnitCustom,
+                    }));
+                    if (doseUnit.trim()) clearFieldError('sosUnit');
+                  }}
                 />
               </View>
+              {sosDose.doseUnitCustom ? (
+                <InputField
+                  {...getKeyboardProps('sosUnit')}
+                  label="Unidad farmacológica personalizada"
+                  value={sosDose.doseUnit}
+                  onChangeText={(doseUnit) => {
+                    setSosDose((current) => ({ ...current, doseUnit }));
+                    if (doseUnit.trim()) clearFieldError('sosUnit');
+                  }}
+                  fieldError={errors.sosUnit}
+                />
+              ) : null}
               <InputField
-                label="Unidades de inventario por toma"
+                {...getKeyboardProps('sosUnits')}
+                label={
+                  isLiquidForm(form)
+                    ? 'Frascos de inventario por toma'
+                    : 'Unidades de inventario por toma'
+                }
                 value={sosDose.unitsPerDose}
                 onChangeText={(unitsPerDose) =>
                   setSosDose((current) => ({ ...current, unitsPerDose }))
@@ -647,19 +1467,26 @@ export default function NewMedicationScreen() {
                         />
                       ) : null}
                     </View>
-                    {frequency === 'specific_days' ? (
+                    {frequency === 'specific_days' || frequency === 'weekly' ? (
                       <>
+                        <Text style={stylesForTheme.helperText}>
+                          {frequency === 'weekly'
+                            ? 'Selecciona el día de la semana para este horario. Agrega otro horario para cada día u hora adicional.'
+                            : 'Selecciona el día de la semana para este horario.'}
+                        </Text>
                         <View style={styles.weekdayRow}>
                           {WEEKDAYS.map((day) => (
                             <Chip
                               key={day.value}
                               compact
                               selected={schedule.weekday === day.value}
-                              onPress={() =>
+                              onPress={() => {
                                 updateSchedule(schedule.key, {
                                   weekday: day.value,
+                                  dayOfMonth: null,
                                 })
-                              }
+                                clearFieldError(`${prefix}-weekday`);
+                              }}
                               accessibilityLabel={`Día ${day.value}`}
                             >
                               {day.label}
@@ -673,8 +1500,41 @@ export default function NewMedicationScreen() {
                         ) : null}
                       </>
                     ) : null}
+                    {frequency === 'monthly' ? (
+                        <>
+                          <Text style={stylesForTheme.helperText}>
+                            Selecciona un día del mes para este horario. Los días
+                            que no existen en un mes no generan una toma.
+                          </Text>
+                          <View style={styles.monthDayRow}>
+                            {MONTH_DAYS.map((day) => (
+                              <Chip
+                                key={day}
+                                compact
+                                selected={schedule.dayOfMonth === day}
+                                onPress={() => {
+                                  updateSchedule(schedule.key, {
+                                    weekday: null,
+                                    dayOfMonth: day,
+                                  });
+                                  clearFieldError(`${prefix}-month-day`);
+                                }}
+                                accessibilityLabel={`Día ${day} del mes`}
+                              >
+                                {day}
+                              </Chip>
+                            ))}
+                          </View>
+                          {errors[`${prefix}-month-day`] ? (
+                            <HelperText type="error" visible>
+                              {errors[`${prefix}-month-day`]}
+                            </HelperText>
+                          ) : null}
+                        </>
+                    ) : null}
                     <View style={styles.twoColumns}>
                       <InputField
+                        {...getKeyboardProps(`${prefix}-time`)}
                         label="Hora (HH:mm)"
                         value={schedule.time}
                         onChangeText={(time) =>
@@ -685,6 +1545,7 @@ export default function NewMedicationScreen() {
                         keyboardType="numbers-and-punctuation"
                       />
                       <InputField
+                        {...getKeyboardProps(`${prefix}-amount`)}
                         label="Cantidad farmacológica"
                         value={schedule.doseAmount}
                         onChangeText={(doseAmount) =>
@@ -695,27 +1556,53 @@ export default function NewMedicationScreen() {
                       />
                     </View>
                     <View style={styles.twoColumns}>
-                      <InputField
-                        label="Unidad (mg, mcg, ml...)"
+                      <DoseUnitSelector
                         value={schedule.doseUnit}
-                        onChangeText={(doseUnit) =>
-                          updateSchedule(schedule.key, { doseUnit })
-                        }
+                        custom={schedule.doseUnitCustom}
                         fieldError={errors[`${prefix}-unit`]}
-                      />
-                      <InputField
-                        label="Unidades de inventario"
-                        value={schedule.unitsPerDose}
-                        onChangeText={(unitsPerDose) =>
-                          updateSchedule(schedule.key, { unitsPerDose })
+                        onSelect={(doseUnit, doseUnitCustom) =>
+                          selectScheduleDoseUnit(
+                            schedule.key,
+                            doseUnit,
+                            doseUnitCustom
+                          )
                         }
-                        fieldError={errors[`${prefix}-units`]}
-                        keyboardType="decimal-pad"
                       />
                     </View>
+                    {schedule.doseUnitCustom ? (
+                      <InputField
+                        {...getKeyboardProps(`${prefix}-unit`)}
+                        label="Unidad farmacológica personalizada"
+                        value={schedule.doseUnit}
+                        onChangeText={(doseUnit) => {
+                          updateSchedule(schedule.key, { doseUnit });
+                          if (doseUnit.trim()) {
+                            clearFieldError(`${prefix}-unit`);
+                          }
+                        }}
+                        fieldError={errors[`${prefix}-unit`]}
+                      />
+                    ) : null}
+                    <InputField
+                      {...getKeyboardProps(`${prefix}-units`)}
+                      label={
+                        isLiquidForm(form)
+                          ? 'Frascos de inventario por toma'
+                          : 'Unidades de inventario por toma'
+                      }
+                      value={schedule.unitsPerDose}
+                      onChangeText={(unitsPerDose) =>
+                        updateSchedule(schedule.key, { unitsPerDose })
+                      }
+                      fieldError={errors[`${prefix}-units`]}
+                      keyboardType="decimal-pad"
+                    />
                     <Text style={stylesForTheme.helperText}>
-                      La dosis farmacológica no es el número de unidades que
-                      se descuentan del inventario.
+                      La cantidad farmacológica es independiente de las
+                      unidades de inventario por toma.
+                      {isLiquidForm(form)
+                        ? ' El stock líquido se controla en frascos.'
+                        : ''}
                     </Text>
                   </View>
                 );
@@ -751,7 +1638,7 @@ export default function NewMedicationScreen() {
             style={styles.saveButton}
             contentStyle={styles.saveButtonContent}
           >
-            Guardar medicamento
+            {medicationId ? 'Guardar cambios' : 'Guardar medicamento'}
           </Button>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -813,6 +1700,13 @@ function getStyles(colorScheme: AppColorScheme) {
 }
 
 const styles = StyleSheet.create({
+  loadingMedication: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+    padding: 24,
+  },
   keyboard: {
     flex: 1,
   },
@@ -830,9 +1724,50 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 8,
   },
+  stockToggleRow: {
+    minHeight: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 8,
+  },
+  stockToggleText: {
+    flex: 1,
+  },
+  frequencyOptions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  frequencyCard: {
+    width: '48%',
+    minHeight: 88,
+    padding: 12,
+    borderWidth: 1,
+    borderRadius: 16,
+    justifyContent: 'center',
+    gap: 4,
+  },
+  frequencyLabel: {
+    fontFamily: fontFamilies.semiBold,
+    fontSize: 13,
+  },
+  frequencyDescription: {
+    fontFamily: fontFamilies.regular,
+    fontSize: 11,
+    lineHeight: 16,
+  },
   colorRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
+    marginBottom: 8,
+  },
+  colorPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
     marginBottom: 8,
   },
   colorOption: {
@@ -853,7 +1788,14 @@ const styles = StyleSheet.create({
   },
   twoColumns: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     gap: 10,
+  },
+  unitSelector: {
+    justifyContent: 'flex-start',
+  },
+  unitSelectorButton: {
+    minHeight: 40,
   },
   doseCard: {
     marginTop: 8,
@@ -870,6 +1812,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   weekdayRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    marginBottom: 8,
+  },
+  monthDayRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 4,
