@@ -1,19 +1,53 @@
-const tintColorLight = '#2f95dc';
-const tintColorDark = '#fff';
-
-export default {
+const Colors = {
   light: {
-    text: '#000',
-    background: '#fff',
-    tint: tintColorLight,
-    tabIconDefault: '#ccc',
-    tabIconSelected: tintColorLight,
+    background: '#F8FAFD',
+    surfaceCard: '#FFFFFF',
+    surfaceContainer: '#EDF2FA',
+    surfaceVariant: '#E1E7F0',
+    primary: '#0B57D0',
+    onPrimary: '#FFFFFF',
+    primaryContainer: '#D3E3FD',
+    onPrimaryContainer: '#041E49',
+    text: '#1F1F1F',
+    textPrimary: '#1F1F1F',
+    textSecondary: '#444746',
+    outline: '#C4C7C5',
+    googleBlue: '#4285F4',
+    googleRed: '#EA4335',
+    googleYellow: '#FBBC05',
+    googleGreen: '#34A853',
+    warningBackground: '#FEF7E0',
+    warningText: '#B06000',
+    tint: '#0B57D0',
+    tabIconDefault: '#444746',
+    tabIconSelected: '#0B57D0',
   },
   dark: {
-    text: '#fff',
-    background: '#000',
-    tint: tintColorDark,
-    tabIconDefault: '#ccc',
-    tabIconSelected: tintColorDark,
+    background: '#111318',
+    surfaceCard: '#1E2025',
+    surfaceContainer: '#282A2F',
+    surfaceVariant: '#33353A',
+    primary: '#A8C7FA',
+    onPrimary: '#062E6F',
+    primaryContainer: '#0842A0',
+    onPrimaryContainer: '#D3E3FD',
+    text: '#E3E3E3',
+    textPrimary: '#E3E3E3',
+    textSecondary: '#C4C7C5',
+    outline: '#444746',
+    googleBlue: '#4285F4',
+    googleRed: '#EA4335',
+    googleYellow: '#FBBC05',
+    googleGreen: '#34A853',
+    warningBackground: '#3C2E14',
+    warningText: '#FDD663',
+    tint: '#A8C7FA',
+    tabIconDefault: '#C4C7C5',
+    tabIconSelected: '#A8C7FA',
   },
-};
+} as const;
+
+export type AppColorScheme = keyof typeof Colors;
+export type AppPalette = (typeof Colors)[AppColorScheme];
+
+export default Colors;

@@ -90,6 +90,25 @@ export async function getSchedulesForMedication(
   );
 }
 
+export async function getAsNeededDoseTemplate(
+  medicationId: string
+): Promise<MedicationSchedule | null> {
+  const db = await getDatabase();
+
+  return await db.getFirstAsync<MedicationSchedule>(
+    `SELECT schedules.*
+     FROM medication_schedules AS schedules
+     INNER JOIN medications
+       ON medications.id = schedules.medication_id
+     WHERE schedules.medication_id = ?
+       AND schedules.enabled = 0
+       AND medications.frequency_type = 'as_needed'
+     ORDER BY schedules.id
+     LIMIT 1`,
+    medicationId
+  );
+}
+
 export async function createSchedule(
   medicationId: string,
   schedule: MedicationScheduleInput

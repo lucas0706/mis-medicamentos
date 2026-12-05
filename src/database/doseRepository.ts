@@ -62,6 +62,86 @@ async function withDoseTransaction(
   await db.withExclusiveTransactionAsync(task);
 }
 
+async function markDoseTakenInTransaction(
+  transaction: SQLiteDatabase,
+  doseId: string,
+  takenAt: Date,
+  units?: number
+): Promise<void> {
+  const now = takenAt.toISOString();
+  const dose = await transaction.getFirstAsync<DoseLog>(
+    'SELECT * FROM dose_logs WHERE id = ?',
+    doseId
+  );
+
+  if (!dose) {
+    throw new Error('No se encontró el registro de la toma.');
+  }
+
+  if (dose.status === 'taken') return;
+
+  if (dose.status !== 'pending') {
+    throw new Error('Solo se puede marcar como tomada una dosis pendiente.');
+  }
+
+  const unitsToDeduct = units ?? dose.units_per_dose;
+
+  if (!Number.isFinite(unitsToDeduct) || unitsToDeduct <= 0) {
+    throw new Error('Las unidades a descontar deben ser mayores que cero.');
+  }
+
+  const medication = await transaction.getFirstAsync<{
+    stock_quantity: number;
+  }>(
+    'SELECT stock_quantity FROM medications WHERE id = ?',
+    dose.medication_id
+  );
+
+  if (!medication) {
+    throw new Error('No se encontró el medicamento asociado.');
+  }
+
+  if (medication.stock_quantity < unitsToDeduct) {
+    throw new Error(
+      `Stock insuficiente. Disponible: ${medication.stock_quantity}. Necesario: ${unitsToDeduct}.`
+    );
+  }
+
+  const stockUpdate = await transaction.runAsync(
+    `UPDATE medications
+     SET stock_quantity = stock_quantity - ?,
+         updated_at = ?
+     WHERE id = ? AND stock_quantity >= ?`,
+    unitsToDeduct,
+    now,
+    dose.medication_id,
+    unitsToDeduct
+  );
+
+  if (stockUpdate.changes === 0) {
+    throw new Error(
+      `Stock insuficiente. Disponible: ${medication.stock_quantity}. Necesario: ${unitsToDeduct}.`
+    );
+  }
+
+  const doseUpdate = await transaction.runAsync(
+    `UPDATE dose_logs
+     SET status = 'taken',
+         taken_at = ?,
+         stock_deducted = ?,
+         updated_at = ?
+     WHERE id = ? AND status = 'pending'`,
+    now,
+    unitsToDeduct,
+    now,
+    doseId
+  );
+
+  if (doseUpdate.changes === 0) {
+    throw new Error('La toma dejó de estar pendiente durante la operación.');
+  }
+}
+
 export async function createDoseLog(
   medicationId: string,
   scheduledAt: Date,
@@ -102,6 +182,68 @@ export async function createDoseLog(
     now,
     now
   );
+
+  return id;
+}
+
+export async function recordAsNeededDose(
+  medicationId: string,
+  details: DoseDetails,
+  takenAt: Date = new Date()
+): Promise<string> {
+  if (Number.isNaN(takenAt.getTime())) {
+    throw new Error('La fecha real de la toma no es válida.');
+  }
+
+  validateDoseDetails(details);
+
+  const db = await getDatabase();
+  const id = generateId();
+  const timestamp = takenAt.toISOString();
+
+  await withDoseTransaction(db, async (transaction) => {
+    const medication = await transaction.getFirstAsync<{
+      active: number;
+      frequency_type: string;
+    }>(
+      'SELECT active, frequency_type FROM medications WHERE id = ?',
+      medicationId
+    );
+
+    if (
+      !medication ||
+      medication.active !== 1 ||
+      medication.frequency_type !== 'as_needed'
+    ) {
+      throw new Error('El medicamento SOS no está activo o no existe.');
+    }
+
+    await transaction.runAsync(
+      `INSERT INTO dose_logs (
+        id,
+        medication_id,
+        scheduled_at,
+        status,
+        dose_amount,
+        dose_unit,
+        units_per_dose,
+        stock_deducted,
+        taken_at,
+        created_at,
+        updated_at
+      ) VALUES (?, ?, ?, 'pending', ?, ?, ?, 0, NULL, ?, ?)`,
+      id,
+      medicationId,
+      timestamp,
+      details.dose_amount,
+      details.dose_unit.trim(),
+      details.units_per_dose,
+      timestamp,
+      timestamp
+    );
+
+    await markDoseTakenInTransaction(transaction, id, takenAt);
+  });
 
   return id;
 }
@@ -234,82 +376,10 @@ export async function markDoseTaken(
   units?: number
 ): Promise<void> {
   const db = await getDatabase();
-  const now = new Date().toISOString();
+  const takenAt = new Date();
 
   await withDoseTransaction(db, async (transaction) => {
-    const dose = await transaction.getFirstAsync<DoseLog>(
-      'SELECT * FROM dose_logs WHERE id = ?',
-      doseId
-    );
-
-    if (!dose) {
-      throw new Error('No se encontró el registro de la toma.');
-    }
-
-    if (dose.status === 'taken') {
-      return;
-    }
-
-    if (dose.status !== 'pending') {
-      throw new Error('Solo se puede marcar como tomada una dosis pendiente.');
-    }
-
-    const unitsToDeduct = units ?? dose.units_per_dose;
-
-    if (!Number.isFinite(unitsToDeduct) || unitsToDeduct <= 0) {
-      throw new Error('Las unidades a descontar deben ser mayores que cero.');
-    }
-
-    const medication = await transaction.getFirstAsync<{
-      stock_quantity: number;
-    }>(
-      'SELECT stock_quantity FROM medications WHERE id = ?',
-      dose.medication_id
-    );
-
-    if (!medication) {
-      throw new Error('No se encontró el medicamento asociado.');
-    }
-
-    if (medication.stock_quantity < unitsToDeduct) {
-      throw new Error(
-        `Stock insuficiente. Disponible: ${medication.stock_quantity}. Necesario: ${unitsToDeduct}.`
-      );
-    }
-
-    const stockUpdate = await transaction.runAsync(
-      `UPDATE medications
-       SET stock_quantity = stock_quantity - ?,
-           updated_at = ?
-       WHERE id = ? AND stock_quantity >= ?`,
-      unitsToDeduct,
-      now,
-      dose.medication_id,
-      unitsToDeduct
-    );
-
-    if (stockUpdate.changes === 0) {
-      throw new Error(
-        `Stock insuficiente. Disponible: ${medication.stock_quantity}. Necesario: ${unitsToDeduct}.`
-      );
-    }
-
-    const doseUpdate = await transaction.runAsync(
-      `UPDATE dose_logs
-       SET status = 'taken',
-           taken_at = ?,
-           stock_deducted = ?,
-           updated_at = ?
-       WHERE id = ? AND status = 'pending'`,
-      now,
-      unitsToDeduct,
-      now,
-      doseId
-    );
-
-    if (doseUpdate.changes === 0) {
-      throw new Error('La toma dejó de estar pendiente durante la operación.');
-    }
+    await markDoseTakenInTransaction(transaction, doseId, takenAt, units);
   });
 
   await completeDoseReminder(doseId);

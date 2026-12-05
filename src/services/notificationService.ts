@@ -84,7 +84,7 @@ export async function configureMedicationChannel(): Promise<void> {
     name: 'Recordatorios de medicamentos',
     description: 'Alarmas programadas para las tomas de medicamentos.',
     importance: AndroidImportance.MAX,
-    sound: 'default',
+    sound: null,
     enableVibrate: true,
     vibrationPattern: [0, 400, 200, 400],
     bypassDnd: true,

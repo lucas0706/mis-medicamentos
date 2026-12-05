@@ -1,66 +1,75 @@
-import { SymbolView } from 'expo-symbols';
-import { Link, Tabs } from 'expo-router';
-import { Platform, Pressable } from 'react-native';
+import type { ComponentProps } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Tabs } from 'expo-router';
 
-import Colors from '@/constants/Colors';
-import { useColorScheme } from '@/components/useColorScheme';
-import { useClientOnlyValue } from '@/components/useClientOnlyValue';
+import { fontFamilies } from '@/constants/theme';
+import { useAppTheme } from '@/components/AppThemeProvider';
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
+  const { palette } = useAppTheme();
 
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: Colors[colorScheme].tint,
-        // Disable the static render of the header on web
-        // to prevent a hydration error in React Navigation v6.
-        headerShown: useClientOnlyValue(false, true),
+        headerShown: false,
+        tabBarActiveTintColor: palette.textPrimary,
+        tabBarInactiveTintColor: palette.textSecondary,
+        tabBarStyle: {
+          backgroundColor: palette.surfaceContainer,
+          borderTopColor: palette.surfaceContainer,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          elevation: 0,
+          paddingTop: 6,
+          paddingBottom: 6,
+        },
+        tabBarLabelStyle: {
+          fontFamily: fontFamilies.semiBold,
+          fontSize: 12,
+          marginTop: 2,
+        },
       }}>
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Tab One',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{
-                ios: 'chevron.left.forwardslash.chevron.right',
-                android: 'code',
-                web: 'code',
-              }}
-              tintColor={color}
-              size={28}
+          title: 'Hoy',
+          tabBarIcon: ({ focused }) => (
+            <TabIcon
+              name="calendar-today"
+              focused={focused}
+              inactiveColor={palette.textSecondary}
+              selectedColor={palette.onPrimaryContainer}
+              selectedBackground={palette.primaryContainer}
             />
-          ),
-          headerRight: () => (
-            <Link href="/modal" asChild>
-              <Pressable style={{ marginRight: 15 }}>
-                {({ pressed }) => (
-                  <SymbolView
-                    name={{ ios: 'info.circle', android: 'info', web: 'info' }}
-                    size={25}
-                    tintColor={Colors[colorScheme].text}
-                    style={{ opacity: pressed ? 0.5 : 1 }}
-                  />
-                )}
-              </Pressable>
-            </Link>
           ),
         }}
       />
       <Tabs.Screen
-        name="two"
+        name="historial"
         options={{
-          title: 'Tab Two',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{
-                ios: 'chevron.left.forwardslash.chevron.right',
-                android: 'code',
-                web: 'code',
-              }}
-              tintColor={color}
-              size={28}
+          title: 'Historial',
+          tabBarIcon: ({ focused }) => (
+            <TabIcon
+              name="calendar-month"
+              focused={focused}
+              inactiveColor={palette.textSecondary}
+              selectedColor={palette.onPrimaryContainer}
+              selectedBackground={palette.primaryContainer}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="botiquin"
+        options={{
+          title: 'Botiquín',
+          tabBarIcon: ({ focused }) => (
+            <TabIcon
+              name="pill"
+              focused={focused}
+              inactiveColor={palette.textSecondary}
+              selectedColor={palette.onPrimaryContainer}
+              selectedBackground={palette.primaryContainer}
             />
           ),
         }}
@@ -68,3 +77,44 @@ export default function TabLayout() {
     </Tabs>
   );
 }
+
+type TabIconProps = {
+  name: ComponentProps<typeof MaterialCommunityIcons>['name'];
+  focused: boolean;
+  inactiveColor: string;
+  selectedColor: string;
+  selectedBackground: string;
+};
+
+function TabIcon({
+  name,
+  focused,
+  inactiveColor,
+  selectedColor,
+  selectedBackground,
+}: TabIconProps) {
+  return (
+    <View
+      style={[
+        styles.iconPill,
+        focused && { backgroundColor: selectedBackground },
+      ]}
+    >
+      <MaterialCommunityIcons
+        name={name}
+        size={24}
+        color={focused ? selectedColor : inactiveColor}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  iconPill: {
+    width: 64,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
