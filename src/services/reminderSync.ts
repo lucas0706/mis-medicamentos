@@ -426,6 +426,7 @@ async function performMedicationReminderSync(
         try {
           const stillPending = await isReminderDoseStillPending(reminder);
           if (stillPending) {
+            currentReminderIds.add(reminder.notification_id);
             if (reminder.status === 'scheduled') {
               await updateReminderStatus(reminder, 'delivered');
             }
