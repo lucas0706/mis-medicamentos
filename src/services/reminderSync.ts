@@ -165,8 +165,23 @@ async function isReminderDoseStillPending(reminder: ReminderRow): Promise<boolea
   if (!reminder.dose_id) return false;
 
   const db = await getDatabase();
-  const row = await db.getFirstAsync<{ pending: number }>(
-    `SELECT 1 AS pending
+  const dose = await db.getFirstAsync<PendingDoseRow>(
+    `SELECT
+       doses.id,
+       doses.medication_id,
+       medications.name AS medication_name,
+       doses.scheduled_at,
+       doses.dose_amount,
+       doses.dose_unit,
+       doses.units_per_dose,
+       medications.frequency_type,
+       medications.frequency_cycle,
+       medications.interval_hours,
+       medications.start_date,
+       medications.end_date,
+       medications.active,
+       medications.reminders_enabled,
+       medications.reminders_enabled_since
      FROM dose_logs AS doses
      INNER JOIN medications
        ON medications.id = doses.medication_id
@@ -184,7 +199,37 @@ async function isReminderDoseStillPending(reminder: ReminderRow): Promise<boolea
     reminder.medication_id
   );
 
-  return row !== null;
+  if (
+    !dose ||
+    dose.scheduled_at !== reminder.scheduled_at ||
+    !isReminderEnabledAt(dose, dose.scheduled_at)
+  ) {
+    return false;
+  }
+
+  const schedules = await db.getAllAsync<ScheduleCandidate>(
+    `SELECT id, medication_id, weekday, day_of_month, hour, minute,
+            dose_amount, dose_unit, units_per_dose, enabled
+     FROM medication_schedules
+     WHERE medication_id = ? AND enabled = 1`,
+    dose.medication_id
+  );
+
+  return isDoseOnCurrentSchedule(
+    dose,
+    {
+      id: dose.medication_id,
+      frequency_type: fromStoredFrequency(
+        dose.frequency_type,
+        dose.frequency_cycle
+      ),
+      interval_hours: dose.interval_hours,
+      start_date: dose.start_date,
+      end_date: dose.end_date,
+      active: dose.active,
+    },
+    schedules
+  );
 }
 
 async function getReminderForDose(doseId: string): Promise<ReminderRow | null> {
