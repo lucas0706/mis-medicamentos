@@ -79,6 +79,8 @@ async function migrateDoseLogMedicationReference(
 
   if (
     medicationId?.notnull === 0 &&
+    columns.find((column) => column.name === 'dose_amount')?.notnull === 0 &&
+    columns.find((column) => column.name === 'dose_unit')?.notnull === 0 &&
     medicationForeignKey?.on_delete.toUpperCase() === 'SET NULL'
   ) {
     return;
@@ -95,8 +97,8 @@ async function migrateDoseLogMedicationReference(
           taken_at TEXT,
           status TEXT NOT NULL DEFAULT 'pending'
             CHECK (status IN ('pending', 'taken', 'skipped')),
-          dose_amount REAL NOT NULL DEFAULT 1,
-          dose_unit TEXT NOT NULL DEFAULT 'unidad',
+          dose_amount REAL,
+          dose_unit TEXT,
           units_per_dose REAL NOT NULL DEFAULT 1,
           medication_name_snapshot TEXT,
           medication_color_snapshot TEXT,
@@ -110,7 +112,7 @@ async function migrateDoseLogMedicationReference(
           updated_at TEXT NOT NULL,
           FOREIGN KEY (medication_id) REFERENCES medications(id) ON DELETE SET NULL,
           UNIQUE (medication_id, scheduled_at),
-          CHECK (dose_amount > 0),
+          CHECK (dose_amount IS NULL OR dose_amount > 0),
           CHECK (units_per_dose > 0)
         )
       `);
@@ -226,15 +228,15 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
           CHECK (day_of_month IS NULL OR (day_of_month >= 1 AND day_of_month <= 31)),
         hour INTEGER NOT NULL,
         minute INTEGER NOT NULL,
-        dose_amount REAL NOT NULL DEFAULT 1,
-        dose_unit TEXT NOT NULL DEFAULT 'unidad',
+        dose_amount REAL,
+        dose_unit TEXT,
         units_per_dose REAL NOT NULL DEFAULT 1,
         enabled INTEGER NOT NULL DEFAULT 1,
         FOREIGN KEY (medication_id) REFERENCES medications(id) ON DELETE SET NULL,
         CHECK (weekday IS NULL OR (weekday >= 1 AND weekday <= 7)),
         CHECK (hour >= 0 AND hour <= 23),
         CHECK (minute >= 0 AND minute <= 59),
-        CHECK (dose_amount > 0),
+        CHECK (dose_amount IS NULL OR dose_amount > 0),
         CHECK (units_per_dose > 0)
       );
 
@@ -245,8 +247,8 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         taken_at TEXT,
         status TEXT NOT NULL DEFAULT 'pending'
           CHECK (status IN ('pending', 'taken', 'skipped')),
-        dose_amount REAL NOT NULL DEFAULT 1,
-        dose_unit TEXT NOT NULL DEFAULT 'unidad',
+        dose_amount REAL,
+        dose_unit TEXT,
         units_per_dose REAL NOT NULL DEFAULT 1,
         medication_name_snapshot TEXT,
         medication_color_snapshot TEXT,
@@ -260,7 +262,7 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         updated_at TEXT NOT NULL,
         FOREIGN KEY (medication_id) REFERENCES medications(id) ON DELETE CASCADE,
         UNIQUE (medication_id, scheduled_at),
-        CHECK (dose_amount > 0),
+        CHECK (dose_amount IS NULL OR dose_amount > 0),
         CHECK (units_per_dose > 0)
       );
 
@@ -359,14 +361,14 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       db,
       'medication_schedules',
       'dose_amount',
-      'REAL NOT NULL DEFAULT 1'
+      'REAL'
     );
 
     await addColumnIfMissing(
       db,
       'medication_schedules',
       'dose_unit',
-      "TEXT NOT NULL DEFAULT 'unidad'"
+      'TEXT'
     );
 
     await addColumnIfMissing(
@@ -380,14 +382,14 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       db,
       'dose_logs',
       'dose_amount',
-      'REAL NOT NULL DEFAULT 1'
+      'REAL'
     );
 
     await addColumnIfMissing(
       db,
       'dose_logs',
       'dose_unit',
-      "TEXT NOT NULL DEFAULT 'unidad'"
+      'TEXT'
     );
 
     await addColumnIfMissing(
