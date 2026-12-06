@@ -337,6 +337,57 @@ function DoseUnitSelector({
   );
 }
 
+function TimeSelector({
+  value,
+  onSelect,
+  error,
+}: {
+  value: string;
+  onSelect: (time: string) => void;
+  error?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  const options = Array.from({ length: 96 }, (_, index) => {
+    const hour = Math.floor(index / 4);
+    const minute = (index % 4) * 15;
+    return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  });
+
+  return (
+    <View style={[styles.field, styles.unitSelector]}>
+      <Menu
+        visible={visible}
+        onDismiss={() => setVisible(false)}
+        anchor={
+          <Button
+            mode="outlined"
+            icon="clock-outline"
+            style={styles.unitSelectorButton}
+            accessibilityLabel="Seleccionar hora de toma"
+            onPress={() => setVisible(true)}
+          >
+            {value || 'Elegir hora'}
+          </Button>
+        }
+      >
+        <ScrollView style={{ maxHeight: 320 }}>
+          {options.map((time) => (
+            <Menu.Item
+              key={time}
+              title={time}
+              onPress={() => {
+                setVisible(false);
+                onSelect(time);
+              }}
+            />
+          ))}
+        </ScrollView>
+      </Menu>
+      {error ? <HelperText type="error" visible>{error}</HelperText> : null}
+    </View>
+  );
+}
+
 export default function NewMedicationScreen() {
   const { palette, colorScheme } = useAppTheme();
   const { medicationId: medicationIdParam } =
@@ -1491,16 +1542,13 @@ export default function NewMedicationScreen() {
                         </>
                     ) : null}
                     <View style={styles.twoColumns}>
-                      <InputField
-                        {...getKeyboardProps(`${prefix}-time`)}
-                        label="Hora"
+                      <TimeSelector
                         value={schedule.time}
-                        onChangeText={(time) =>
-                          updateSchedule(schedule.key, { time })
-                        }
-                        fieldError={errors[`${prefix}-time`]}
-                        placeholder=""
-                        keyboardType="numbers-and-punctuation"
+                        onSelect={(time) => {
+                          updateSchedule(schedule.key, { time });
+                          clearFieldError(`${prefix}-time`);
+                        }}
+                        error={errors[`${prefix}-time`]}
                       />
                       <Text style={stylesForTheme.helperText}>
                         Dosis: {parsedDoseAmount !== null ? `${parsedDoseAmount} ${doseUnit}` : 'No especificada'}
