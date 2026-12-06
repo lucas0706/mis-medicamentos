@@ -11,8 +11,8 @@ export type DoseStatus = 'pending' | 'taken' | 'skipped';
 export type DoseType = 'scheduled' | 'as_needed';
 
 export interface DoseDetails {
-  dose_amount: number;
-  dose_unit: string;
+  dose_amount: number | null;
+  dose_unit: string | null;
   units_per_dose: number;
 }
 
@@ -43,12 +43,13 @@ function generateId(): string {
 }
 
 function validateDoseDetails(details: DoseDetails): void {
-  if (!Number.isFinite(details.dose_amount) || details.dose_amount <= 0) {
-    throw new Error('La dosis debe ser mayor que cero.');
+  const hasAmount = details.dose_amount !== null;
+  const hasUnit = Boolean(details.dose_unit?.trim());
+  if (hasAmount !== hasUnit) {
+    throw new Error('Completa cantidad y unidad farmacológica, o deja ambos vacíos.');
   }
-
-  if (!details.dose_unit.trim()) {
-    throw new Error('La unidad de dosis es obligatoria.');
+  if (hasAmount && (!Number.isFinite(details.dose_amount) || details.dose_amount! <= 0)) {
+    throw new Error('La dosis debe ser mayor que cero.');
   }
 
   if (
@@ -93,7 +94,7 @@ async function markDoseTakenInTransaction(
     throw new Error('La toma no está asociada a un medicamento.');
   }
 
-  const unitsToDeduct = units ?? dose.units_per_dose;
+  const unitsToDeduct = units ?? dose.units_per_dose ?? 1;
 
   if (!Number.isFinite(unitsToDeduct) || unitsToDeduct <= 0) {
     throw new Error('Las unidades a descontar deben ser mayores que cero.');
@@ -288,7 +289,7 @@ export async function createDoseLog(
     medicationId,
     scheduledAt.toISOString(),
     details.dose_amount,
-    details.dose_unit.trim(),
+    details.dose_unit?.trim() || null,
     details.units_per_dose,
     notes,
     now,
@@ -381,7 +382,7 @@ export async function createDoseLogFromSchedule(
   const schedule = await db.getFirstAsync<{
     medication_id: string;
     dose_amount: number;
-    dose_unit: string;
+    dose_unit: string | null;
     units_per_dose: number;
     enabled: number;
   }>(
