@@ -22,6 +22,7 @@ import {
   getMedicationReminderChannelId,
   scheduleMedicationReminder,
 } from './notificationService';
+import { getReminderPreferences } from './reminderPreferences';
 
 interface PendingDoseRow extends DoseScheduleCandidate {
   id: string;
@@ -693,7 +694,8 @@ export async function completeDoseReminder(
 
 export async function snoozeDoseReminder(
   doseId: string,
-  originalNotificationId: string
+  originalNotificationId: string,
+  currentSnoozeCount = 0
 ): Promise<boolean> {
   const db = await getDatabase();
   const reminder = await db.getFirstAsync<ReminderRow>(
@@ -779,7 +781,19 @@ export async function snoozeDoseReminder(
     return false;
   }
 
-  const scheduledAt = new Date(Date.now() + 15 * 60 * 1000);
+  const preferences = await getReminderPreferences();
+  if (
+    preferences.maxSnoozes !== 0 &&
+    currentSnoozeCount >= preferences.maxSnoozes
+  ) {
+    await cancelReminderByNotificationId(originalNotificationId);
+    return false;
+  }
+
+  const nextSnoozeCount = currentSnoozeCount + 1;
+  const scheduledAt = new Date(
+    Date.now() + preferences.snoozeMinutes * 60 * 1000
+  );
   if (
     Number.isNaN(scheduledAt.getTime()) ||
     scheduledAt.getTime() <= Date.now()
@@ -793,6 +807,8 @@ export async function snoozeDoseReminder(
     medicationName: dose.medication_name,
     dosage: formatDose(dose),
     scheduledAt,
+    snoozeCount: nextSnoozeCount,
+    maxSnoozes: preferences.maxSnoozes,
   });
 
   let updated = false;
