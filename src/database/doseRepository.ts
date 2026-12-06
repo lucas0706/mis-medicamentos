@@ -381,7 +381,7 @@ export async function createDoseLogFromSchedule(
 
   const schedule = await db.getFirstAsync<{
     medication_id: string;
-    dose_amount: number;
+    dose_amount: number | null;
     dose_unit: string | null;
     units_per_dose: number;
     enabled: number;
@@ -508,7 +508,7 @@ export async function updateDoseDetails(
          updated_at = ?
      WHERE id = ? AND status = 'pending'`,
     details.dose_amount,
-    details.dose_unit.trim(),
+    details.dose_unit?.trim() ?? null,
     details.units_per_dose,
     now,
     doseId
