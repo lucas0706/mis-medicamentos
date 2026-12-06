@@ -27,19 +27,19 @@ export async function configureMedicationActions(): Promise<void> {
     {
       identifier: MEDICATION_ACTIONS.TAKEN,
       buttonTitle: 'Tomada',
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
     },
     {
       identifier: MEDICATION_ACTIONS.SNOOZE,
       buttonTitle: `Posponer ${preferences.snoozeMinutes} min`,
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
     },
   ]);
   await Notifications.setNotificationCategoryAsync(CATEGORY_NO_SNOOZE_ID, [
     {
       identifier: MEDICATION_ACTIONS.TAKEN,
       buttonTitle: 'Tomada',
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
     },
   ]);
 }
