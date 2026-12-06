@@ -520,7 +520,8 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         );
     `);
 
-    await migrateOptionalScheduleDoseFields(db);\n    await migrateDoseLogMedicationReference(db);
+    await migrateOptionalScheduleDoseFields(db);
+    await migrateDoseLogMedicationReference(db);
 
     await addColumnIfMissing(
       db,
