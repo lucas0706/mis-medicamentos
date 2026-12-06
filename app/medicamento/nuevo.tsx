@@ -598,7 +598,7 @@ export default function NewMedicationScreen() {
   );
 
   function getFocusableFieldKeys(): string[] {
-    const fields = ['name', 'doseAmount', 'notes'];
+    const fields = ['name', 'doseAmount', 'doseUnitCustom', 'notes'];
     if (trackStock) fields.push('stock', 'threshold');
     fields.push('startDate', 'endDate');
 
@@ -1128,7 +1128,7 @@ export default function NewMedicationScreen() {
             autoCapitalize="sentences"
           />
           <InputField
-            {...getKeyboardProps('dosage')}
+            {...getKeyboardProps('doseAmount')}
             label="Cantidad (opcional)"
             value={doseAmount}
             onChangeText={setDoseAmount}
@@ -1351,7 +1351,6 @@ export default function NewMedicationScreen() {
               setEndDate(formatArgentineDateInput(value))
             }
             fieldError={errors.endDate}
-            placeholder="DD/MM/AAAA"
             keyboardType="number-pad"
             maxLength={10}
           />
@@ -1551,7 +1550,7 @@ export default function NewMedicationScreen() {
                         error={errors[`${prefix}-time`]}
                       />
                       <Text style={stylesForTheme.helperText}>
-                        Dosis: {parsedDoseAmount !== null ? `${parsedDoseAmount} ${doseUnit}` : 'No especificada'}
+                        Dosis: {parsePositiveNumber(doseAmount) !== null ? `${parsePositiveNumber(doseAmount)} ${doseUnit}` : 'No especificada'}
                       </Text>
                     </View>
 
