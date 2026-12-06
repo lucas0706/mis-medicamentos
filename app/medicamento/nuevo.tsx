@@ -467,7 +467,7 @@ export default function NewMedicationScreen() {
         if (!active) return;
 
         setName(medication.name);
-        const storedDose = /^(\d+(?:[.,]\d+)?)\s+(.+)$/.exec(medication.dosage.trim());
+        const storedDose = /^(\d+(?:[.,]\d+)?)\s*(.+)$/.exec(medication.dosage.trim());
         setDoseAmount(storedDose?.[1] ?? '');
         const storedUnit = storedDose?.[2] ?? '';
         setDoseUnit(storedUnit);
