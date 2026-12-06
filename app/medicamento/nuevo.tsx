@@ -352,9 +352,9 @@ function TimeSelector({
   error?: string;
 }) {
   const [visible, setVisible] = useState(false);
-  const options = Array.from({ length: 96 }, (_, index) => {
-    const hour = Math.floor(index / 4);
-    const minute = (index % 4) * 15;
+  const options = Array.from({ length: 288 }, (_, index) => {
+    const hour = Math.floor(index / 12);
+    const minute = (index % 12) * 5;
     return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
   });
 
