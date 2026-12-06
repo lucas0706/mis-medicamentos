@@ -350,7 +350,7 @@ export async function recordAsNeededDose(
       medicationId,
       timestamp,
       details.dose_amount,
-      details.dose_unit.trim(),
+      details.dose_unit?.trim() ?? null,
       details.units_per_dose,
       timestamp,
       timestamp
