@@ -483,9 +483,9 @@ export async function getDoseHistory(
     `SELECT * FROM dose_logs
      WHERE status = 'taken'
        AND taken_at IS NOT NULL
-       AND taken_at >= ?
-       AND taken_at < ?
-     ORDER BY taken_at ASC`,
+       AND scheduled_at >= ?
+       AND scheduled_at < ?
+     ORDER BY scheduled_at ASC`,
     startDate.toISOString(),
     endDate.toISOString()
   );
