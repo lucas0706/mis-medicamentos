@@ -17,10 +17,10 @@ import {
   Portal,
   Snackbar,
   Surface,
+  FAB,
   TextInput as PaperTextInput,
 } from 'react-native-paper';
 
-import { EmptyState } from '@/components/EmptyState';
 import { MedicationColorIndicator } from '@/components/MedicationColorIndicator';
 import { SectionHeader } from '@/components/SectionHeader';
 import { useAppTheme } from '@/components/AppThemeProvider';
@@ -521,16 +521,6 @@ export default function MedicineCabinetScreen() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        <Button
-          mode="contained"
-          icon="plus"
-          onPress={openNewMedication}
-          style={styles.addButton}
-          contentStyle={styles.addButtonContent}
-        >
-          Agregar medicamento
-        </Button>
-
         {Platform.OS === 'android' ? (
           <Surface
             elevation={1}
@@ -628,12 +618,22 @@ export default function MedicineCabinetScreen() {
           </View>
         ) : medications.length === 0 ? (
           <View style={styles.emptyState}>
-            <EmptyState
-              icon="pill"
-              title="Todavía no agregaste medicamentos."
+            <FAB
+              icon="plus"
+              size="medium"
+              accessibilityLabel="Agregar primer medicamento"
+              color={palette.onPrimary}
+              style={[
+                styles.emptyAddButton,
+                { backgroundColor: palette.primary },
+              ]}
+              onPress={openNewMedication}
             />
+            <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>
+              Todavía no agregaste medicamentos
+            </Text>
             <Text style={[styles.emptyHint, { color: palette.textSecondary }]}>
-              Usa el botón para registrar tu primer medicamento.
+              Toca el botón + para registrar tu primer medicamento.
             </Text>
           </View>
         ) : (
@@ -885,6 +885,20 @@ export default function MedicineCabinetScreen() {
           </View>
         )}
       </ScrollView>
+      {medications.length > 0 && !loading && !loadError ? (
+        <FAB
+          icon="plus"
+          label="Agregar medicamento"
+          accessibilityLabel="Agregar medicamento"
+          mode="elevated"
+          color={palette.onPrimary}
+          style={[
+            styles.addMedicationFab,
+            { backgroundColor: palette.primary },
+          ]}
+          onPress={openNewMedication}
+        />
+      ) : null}
       <Portal>
         <Dialog
           visible={deletionTarget !== null && !confirmDeleteHistory}
@@ -1090,15 +1104,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
+    flexGrow: 1,
     paddingHorizontal: 20,
-    paddingBottom: 24,
+    paddingBottom: 96,
   },
-  addButton: {
-    marginBottom: 16,
-    borderRadius: 18,
-  },
-  addButtonContent: {
-    minHeight: 48,
+  addMedicationFab: {
+    position: 'absolute',
+    right: 16,
+    bottom: 16,
   },
   soundCard: {
     marginBottom: 16,
@@ -1150,8 +1163,20 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   emptyState: {
+    flex: 1,
+    minHeight: 360,
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 12,
-    marginTop: 8,
+    paddingHorizontal: 24,
+  },
+  emptyAddButton: {
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontFamily: fontFamilies.semiBold,
+    fontSize: 16,
+    textAlign: 'center',
   },
   emptyHint: {
     fontFamily: fontFamilies.regular,
