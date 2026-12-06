@@ -4,7 +4,6 @@ import * as TaskManager from 'expo-task-manager';
 import { getDoseById, markDoseTaken } from '../database/doseRepository';
 import {
   cancelDoseReminder,
-  completeDoseReminder,
   snoozeDoseReminder,
 } from './reminderSync';
 import { MEDICATION_ACTIONS } from './notificationService';
@@ -86,10 +85,6 @@ async function processResponse(
       throw error;
     }
 
-    await completeDoseReminder(
-      doseId,
-      response.notification.request.identifier
-    );
     return;
   }
 
@@ -130,12 +125,12 @@ async function consumeResponse(
 ): Promise<void> {
   await processMedicationNotificationResponse(response);
 
-  const lastResponse = Notifications.getLastNotificationResponse();
+  const lastResponse = await Notifications.getLastNotificationResponseAsync();
   if (
     lastResponse &&
     getResponseKey(lastResponse) === getResponseKey(response)
   ) {
-    Notifications.clearLastNotificationResponse();
+    await Notifications.clearLastNotificationResponseAsync();
   }
 }
 
@@ -189,7 +184,7 @@ export function initializeNotificationActionHandling(): Promise<void> {
       });
     });
 
-    const lastResponse = Notifications.getLastNotificationResponse();
+    const lastResponse = await Notifications.getLastNotificationResponseAsync();
     if (lastResponse) {
       await consumeResponse(lastResponse);
     }
