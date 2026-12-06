@@ -82,7 +82,7 @@ function formatDose(dose: PendingDoseRow): string {
     : null;
   const units = `${dose.units_per_dose ?? 1} unidad(es)`;
 
-  return amount ? `${amount} · ${units}` : units;
+  return amount ? `${amount} · Inventario: ${units}` : `Inventario: ${units}`;
 }
 
 function platformReminderMatchesDose(
