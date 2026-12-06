@@ -13,6 +13,14 @@ const BACKGROUND_NOTIFICATION_TASK = 'medication-notification-actions';
 const MAX_PROCESSED_RESPONSES = 200;
 const processedResponses = new Set<string>();
 const inFlightResponses = new Map<string, Promise<void>>();
+const responseListeners = new Set<() => void>();
+
+export function addMedicationNotificationActionListener(
+  listener: () => void
+): () => void {
+  responseListeners.add(listener);
+  return () => responseListeners.delete(listener);
+}
 
 function getResponseKey(
   response: Notifications.NotificationResponse
@@ -101,7 +109,10 @@ export function processMedicationNotificationResponse(
   if (existing) return existing;
 
   const processing = processResponse(response)
-    .then(() => rememberResponse(key))
+    .then(() => {
+      rememberResponse(key);
+      responseListeners.forEach((listener) => listener());
+    })
     .finally(() => {
       inFlightResponses.delete(key);
     });
