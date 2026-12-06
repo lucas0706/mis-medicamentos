@@ -22,9 +22,8 @@ import {
   restoreDefaultMedicationSound,
   type MedicationSoundSelection,
 } from '@/src/services/medicationSound';
-import {
-  configureMedicationActions,
-} from '@/src/services/notificationService';
+import { configureMedicationActions } from '@/src/services/notificationService';
+import { syncMedicationRemindersAfterChange } from '@/src/services/reminderSync';
 import {
   DEFAULT_REMINDER_PREFERENCES,
   getReminderPreferences,
@@ -170,7 +169,10 @@ export default function SettingsScreen() {
     setSoundError('');
     try {
       const selection = await chooseMedicationSound();
-      if (selection) setSoundSelection(selection);
+      if (selection) {
+        setSoundSelection(selection);
+        await syncMedicationRemindersAfterChange('cambiar el sonido');
+      }
     } catch (error) {
       setSoundError(
         error instanceof Error
@@ -189,6 +191,7 @@ export default function SettingsScreen() {
     try {
       const selection = await restoreDefaultMedicationSound();
       setSoundSelection(selection);
+      await syncMedicationRemindersAfterChange('restaurar el sonido predeterminado');
     } catch (error) {
       setSoundError(
         error instanceof Error
