@@ -117,9 +117,6 @@ function validateMedication(input: MedicationInput): void {
     throw new Error('El nombre del medicamento es obligatorio.');
   }
 
-  if (!input.dosage.trim()) {
-    throw new Error('La dosis es obligatoria.');
-  }
 
   if (input.color !== undefined && !isMedicationColor(input.color)) {
     throw new Error('El color del medicamento no es válido.');
