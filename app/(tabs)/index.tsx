@@ -18,13 +18,12 @@ import {
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Button, FAB, Snackbar, Surface } from 'react-native-paper';
+import { Button, FAB, IconButton, Snackbar, Surface } from 'react-native-paper';
 
 import { EmptyState } from '@/components/EmptyState';
 import { MedicationColorIndicator } from '@/components/MedicationColorIndicator';
 import { ProgressRing } from '@/components/ProgressRing';
 import { SectionHeader } from '@/components/SectionHeader';
-import { ThemeModeSelector } from '@/components/ThemeModeSelector';
 import { useAppTheme } from '@/components/AppThemeProvider';
 import { ExactAlarmPermissionBanner } from '@/components/ExactAlarmPermission';
 import { fontFamilies } from '@/constants/theme';
@@ -495,7 +494,13 @@ export default function TodayScreen() {
                 month: 'short',
               }).format(selectedDate)
         }
-        rightAccessory={<ThemeModeSelector />}
+        rightAccessory={
+          <IconButton
+            icon="cog-outline"
+            accessibilityLabel="Abrir ajustes"
+            onPress={() => router.push('/ajustes')}
+          />
+        }
       />
       <ExactAlarmPermissionBanner />
       <ScrollView
