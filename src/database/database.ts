@@ -179,6 +179,68 @@ async function migrateDoseLogMedicationReference(
   }
 }
 
+async function migrateOptionalScheduleDoseFields(
+  db: SQLite.SQLiteDatabase
+): Promise<void> {
+  const columns = await db.getAllAsync<{ name: string; notnull: number }>(
+    'PRAGMA table_info(medication_schedules)'
+  );
+  const amount = columns.find((column) => column.name === 'dose_amount');
+  const unit = columns.find((column) => column.name === 'dose_unit');
+  if (amount?.notnull === 0 && unit?.notnull === 0) return;
+
+  await db.execAsync('PRAGMA foreign_keys = OFF');
+  try {
+    await withDatabaseTransaction(db, async (transaction) => {
+      await transaction.execAsync(`
+        CREATE TABLE medication_schedules_rebuild (
+          id TEXT PRIMARY KEY NOT NULL,
+          medication_id TEXT NOT NULL,
+          weekday INTEGER,
+          day_of_month INTEGER
+            CHECK (day_of_month IS NULL OR (day_of_month >= 1 AND day_of_month <= 31)),
+          hour INTEGER NOT NULL,
+          minute INTEGER NOT NULL,
+          dose_amount REAL,
+          dose_unit TEXT,
+          units_per_dose REAL NOT NULL DEFAULT 1,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          FOREIGN KEY (medication_id) REFERENCES medications(id) ON DELETE SET NULL,
+          CHECK (weekday IS NULL OR (weekday >= 1 AND weekday <= 7)),
+          CHECK (hour >= 0 AND hour <= 23),
+          CHECK (minute >= 0 AND minute <= 59),
+          CHECK (dose_amount IS NULL OR dose_amount > 0),
+          CHECK (units_per_dose > 0)
+        );
+
+        INSERT INTO medication_schedules_rebuild (
+          id, medication_id, weekday, day_of_month, hour, minute,
+          dose_amount, dose_unit, units_per_dose, enabled
+        )
+        SELECT
+          id, medication_id, weekday, day_of_month, hour, minute,
+          dose_amount, dose_unit, units_per_dose, enabled
+        FROM medication_schedules;
+
+        DROP TABLE medication_schedules;
+        ALTER TABLE medication_schedules_rebuild RENAME TO medication_schedules;
+        CREATE INDEX IF NOT EXISTS idx_schedules_medication
+          ON medication_schedules(medication_id);
+      `);
+      const violations = await transaction.getAllAsync<{ table: string }>(
+        'PRAGMA foreign_key_check'
+      );
+      if (violations.length > 0) {
+        throw new Error(
+          `La migración de horarios encontró ${violations.length} referencias foráneas inválidas.`
+        );
+      }
+    });
+  } finally {
+    await db.execAsync('PRAGMA foreign_keys = ON');
+  }
+}
+
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (databaseInstance) return databaseInstance;
   if (initializationPromise) return initializationPromise;
@@ -458,7 +520,7 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         );
     `);
 
-    await migrateDoseLogMedicationReference(db);
+    await migrateOptionalScheduleDoseFields(db);\n    await migrateDoseLogMedicationReference(db);
 
     await addColumnIfMissing(
       db,
