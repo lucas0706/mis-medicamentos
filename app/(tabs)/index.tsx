@@ -860,14 +860,9 @@ export default function TodayScreen() {
                               { color: palette.textSecondary },
                             ]}
                           >
-                            Dosis SOS: {formatQuantity(
-                              item.doseTemplate.dose_amount
-                            )}{' '}
-                            {item.doseTemplate.dose_unit} ·{' '}
-                            {formatQuantity(
-                              item.doseTemplate.units_per_dose
-                            )}{' '}
-                            unidades por toma
+                            Dosis SOS: {item.doseTemplate.dose_amount !== null && item.doseTemplate.dose_unit
+                              ? `${formatQuantity(item.doseTemplate.dose_amount)} ${item.doseTemplate.dose_unit} · `
+                              : ''}{formatQuantity(item.doseTemplate.units_per_dose ?? 1)} unidades por toma
                           </Text>
                         ) : null}
                         <Text
