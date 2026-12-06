@@ -435,7 +435,7 @@ export default function TodayScreen() {
       const doseId = await recordAsNeededDose(medication.medication.id, {
         dose_amount: template.dose_amount,
         dose_unit: template.dose_unit,
-        units_per_dose: template.units_per_dose,
+        units_per_dose: template.units_per_dose ?? 1,
       });
       const dose = await getDoseById(doseId);
       if (!dose) {
@@ -738,10 +738,7 @@ export default function TodayScreen() {
                               },
                             ]}
                           >
-                            {formatQuantity(dose.dose_amount)} {dose.dose_unit}
-                            {' · '}
-                            {formatQuantity(dose.units_per_dose)} unidades de
-                            inventario
+                            {dose.dose_amount !== null && dose.dose_unit ? `${formatQuantity(dose.dose_amount)} ${dose.dose_unit} · ` : ''}{formatQuantity(dose.units_per_dose ?? 1)} unidades de inventario
                           </Text>
                           <Text
                             style={[
@@ -854,8 +851,7 @@ export default function TodayScreen() {
                             { color: palette.textSecondary },
                           ]}
                         >
-                          {item.medication.dosage} ·{' '}
-                          {FORM_LABELS[item.medication.form]}
+                          {item.medication.dosage ? `${item.medication.dosage} · ` : ''}{FORM_LABELS[item.medication.form]}
                         </Text>
                         {item.doseTemplate ? (
                           <Text
