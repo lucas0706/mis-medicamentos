@@ -182,7 +182,7 @@ function scheduleSignature(
     schedule.hour,
     schedule.minute,
     schedule.dose_amount,
-    schedule.dose_unit.trim(),
+    schedule.dose_unit?.trim() ?? '',
     schedule.units_per_dose,
     schedule.enabled === false || schedule.enabled === 0 ? 0 : 1,
   ].join('|');
