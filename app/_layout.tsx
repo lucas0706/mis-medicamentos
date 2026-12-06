@@ -82,6 +82,10 @@ function RootLayoutNav() {
             name="medicamento/nuevo"
             options={{ headerShown: false, presentation: 'modal' }}
           />
+          <Stack.Screen
+            name="ajustes"
+            options={{ headerShown: false, presentation: 'modal' }}
+          />
         </Stack>
       </ExactAlarmPermissionProvider>
     </>
