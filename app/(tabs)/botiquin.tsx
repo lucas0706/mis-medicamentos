@@ -98,11 +98,7 @@ function formatScheduleSummary(
   if (medication.frequency_type === 'as_needed') {
     const template = schedules.find((schedule) => schedule.enabled === 0);
     return template
-      ? `${FREQUENCY_LABELS.as_needed} · ${formatQuantity(
-          template.dose_amount
-        )} ${template.dose_unit} · ${formatQuantity(
-          template.units_per_dose
-        )} unidades por toma`
+      ? `${FREQUENCY_LABELS.as_needed}${template.dose_amount !== null && template.dose_unit ? ` · ${formatQuantity(template.dose_amount)} ${template.dose_unit}` : ''} · ${formatQuantity(template.units_per_dose ?? 1)} unidades por toma`
       : FREQUENCY_LABELS.as_needed;
   }
 
@@ -689,7 +685,7 @@ export default function MedicineCabinetScreen() {
                           { color: palette.textSecondary },
                         ]}
                       >
-                        {medication.dosage}
+                        {medication.dosage || 'Dosis no especificada'}
                       </Text>
                     </View>
                   </View>
