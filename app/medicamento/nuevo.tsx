@@ -351,43 +351,84 @@ function TimeSelector({
   onSelect: (time: string) => void;
   error?: string;
 }) {
-  const [visible, setVisible] = useState(false);
-  const options = Array.from({ length: 288 }, (_, index) => {
-    const hour = Math.floor(index / 12);
-    const minute = (index % 12) * 5;
-    return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-  });
+  const [hourMenuVisible, setHourMenuVisible] = useState(false);
+  const [minuteMenuVisible, setMinuteMenuVisible] = useState(false);
+  const [currentHour, currentMinute] = value ? value.split(':') : ['', ''];
+  const hours = Array.from({ length: 24 }, (_, index) =>
+    String(index).padStart(2, '0')
+  );
+  const minutes = Array.from({ length: 60 }, (_, index) =>
+    String(index).padStart(2, '0')
+  );
+
+  function updateTime(hour: string, minute: string): void {
+    if (hour && minute) onSelect(`${hour}:${minute}`);
+  }
 
   return (
-    <View style={[styles.field, styles.unitSelector]}>
-      <Menu
-        visible={visible}
-        onDismiss={() => setVisible(false)}
-        anchor={
-          <Button
-            mode="outlined"
-            icon="clock-outline"
-            style={styles.unitSelectorButton}
-            accessibilityLabel="Seleccionar hora de toma"
-            onPress={() => setVisible(true)}
+    <View style={styles.field}>
+      <View style={styles.timeSelectorRow}>
+        <View style={styles.timeSelectorPart}>
+          <Menu
+            visible={hourMenuVisible}
+            onDismiss={() => setHourMenuVisible(false)}
+            anchor={
+              <Button
+                mode="outlined"
+                icon="clock-outline"
+                style={styles.unitSelectorButton}
+                accessibilityLabel="Seleccionar hora"
+                onPress={() => setHourMenuVisible(true)}
+              >
+                {currentHour || 'Hora'}
+              </Button>
+            }
           >
-            {value || 'Elegir hora'}
-          </Button>
-        }
-      >
-        <ScrollView style={{ maxHeight: 320 }}>
-          {options.map((time) => (
-            <Menu.Item
-              key={time}
-              title={time}
-              onPress={() => {
-                setVisible(false);
-                onSelect(time);
-              }}
-            />
-          ))}
-        </ScrollView>
-      </Menu>
+            <ScrollView style={styles.timeMenu}>
+              {hours.map((hour) => (
+                <Menu.Item
+                  key={hour}
+                  title={hour}
+                  onPress={() => {
+                    setHourMenuVisible(false);
+                    updateTime(hour, currentMinute || '00');
+                  }}
+                />
+              ))}
+            </ScrollView>
+          </Menu>
+        </View>
+        <Text style={styles.timeSeparator}>:</Text>
+        <View style={styles.timeSelectorPart}>
+          <Menu
+            visible={minuteMenuVisible}
+            onDismiss={() => setMinuteMenuVisible(false)}
+            anchor={
+              <Button
+                mode="outlined"
+                style={styles.unitSelectorButton}
+                accessibilityLabel="Seleccionar minutos"
+                onPress={() => setMinuteMenuVisible(true)}
+              >
+                {currentMinute || 'Min'}
+              </Button>
+            }
+          >
+            <ScrollView style={styles.timeMenu}>
+              {minutes.map((minute) => (
+                <Menu.Item
+                  key={minute}
+                  title={minute}
+                  onPress={() => {
+                    setMinuteMenuVisible(false);
+                    updateTime(currentHour || '00', minute);
+                  }}
+                />
+              ))}
+            </ScrollView>
+          </Menu>
+        </View>
+      </View>
       {error ? <HelperText type="error" visible>{error}</HelperText> : null}
     </View>
   );
@@ -447,8 +488,7 @@ export default function NewMedicationScreen() {
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
-    if (!medicationId) {
-      return;
+    if (!medicationId) {      return;
     }
 
     const id = medicationId;
@@ -897,8 +937,7 @@ export default function NewMedicationScreen() {
 
         if (time) {
           const scheduleDay =
-            frequency === 'monthly'
-              ? `month-${schedule.dayOfMonth ?? ''}`
+            frequency === 'monthly'              ? `month-${schedule.dayOfMonth ?? ''}`
               : frequency === 'weekly' || frequency === 'specific_days'
                 ? `weekday-${schedule.weekday ?? ''}`
                 : 'daily';
@@ -1347,7 +1386,6 @@ export default function NewMedicationScreen() {
               </View>
             </>
           ) : null}
-
           <Text style={stylesForTheme.sectionTitle}>Vigencia</Text>
           <InputField
             {...getKeyboardProps('startDate')}
@@ -1784,6 +1822,21 @@ const styles = StyleSheet.create({
   },
   unitSelectorButton: {
     minHeight: 40,
+  },
+  timeSelectorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  timeSelectorPart: {
+    flex: 1,
+  },
+  timeSeparator: {
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  timeMenu: {
+    maxHeight: 320,
   },
   doseCard: {
     marginTop: 8,
