@@ -43,12 +43,10 @@ function ChoiceGrid<T extends string | number>({
   options,
   value,
   onChange,
-  columns = 3,
 }: {
   options: ChoiceOption<T>[];
   value: T;
   onChange: (value: T) => void;
-  columns?: number;
 }) {
   const { palette } = useAppTheme();
 
@@ -244,7 +242,6 @@ export default function SettingsScreen() {
               Elegí cómo querés que se vea la aplicación.
             </Text>
             <ChoiceGrid
-              columns={3}
               value={preference}
               onChange={(value) => void changeTheme(value)}
               options={[
