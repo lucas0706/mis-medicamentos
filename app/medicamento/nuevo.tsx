@@ -378,7 +378,7 @@ export default function NewMedicationScreen() {
     doseAmount: '',
     doseUnit: '',
     doseUnitCustom: false,
-    unitsPerDose: '',
+    unitsPerDose: '1',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState('');
@@ -411,7 +411,7 @@ export default function NewMedicationScreen() {
         if (!active) return;
 
         setName(medication.name);
-        const storedDose = /^(\\d+(?:[.,]\\d+)?)\\s+(.+)$/.exec(medication.dosage.trim());
+        const storedDose = /^(\d+(?:[.,]\d+)?)\s+(.+)$/.exec(medication.dosage.trim());
         setDoseAmount(storedDose?.[1] ?? '');
         const storedUnit = storedDose?.[2] ?? '';
         setDoseUnit(storedUnit);
@@ -677,14 +677,6 @@ export default function NewMedicationScreen() {
     };
   }
 
-  function selectScheduleDoseUnit(
-    key: number,
-    doseUnit: string,
-    doseUnitCustom: boolean
-  ): void {
-    updateSchedule(key, { doseUnit, doseUnitCustom });
-    if (doseUnit.trim()) clearFieldError(`schedule-${key}-unit`);
-  }
 
   function renderColorChoices(
     selectedColor: MedicationColor | null,
@@ -1386,13 +1378,9 @@ export default function NewMedicationScreen() {
                 descontarán por cada registro
                 {isLiquidForm(form) ? ' (frascos por toma)' : ''}.
               </Text>
-              <View style={styles.twoColumns}>
-                <InputField
-                  {...getKeyboardProps('sosAmount')}
-                <Text style={stylesForTheme.helperText}>
-                  Dosis farmacológica: {parsedDoseAmount !== null ? `${parsedDoseAmount} ${doseUnit}` : 'No especificada'}
-                </Text>
-              </View>
+              <Text style={stylesForTheme.helperText}>
+                Dosis farmacológica: {parsePositiveNumber(doseAmount) !== null ? `${parsePositiveNumber(doseAmount)} ${doseUnit}` : 'No especificada'}
+              </Text>
                <InputField
                 {...getKeyboardProps('sosUnits')}
                 label={
