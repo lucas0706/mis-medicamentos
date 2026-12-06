@@ -93,9 +93,13 @@ async function processResponse(
     return;
   }
 
+  const snoozeCount = data?.snoozeCount;
   await snoozeDoseReminder(
     doseId,
-    response.notification.request.identifier
+    response.notification.request.identifier,
+    typeof snoozeCount === 'number' && Number.isInteger(snoozeCount)
+      ? Math.max(0, snoozeCount)
+      : 0
   );
 }
 
