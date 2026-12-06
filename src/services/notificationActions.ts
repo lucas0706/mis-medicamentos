@@ -64,7 +64,7 @@ async function processResponse(
     return;
   }
 
-  if (dose.status === 'skipped') {
+  if (dose.status !== 'pending') {
     await cancelDoseReminder(doseId);
     await Notifications.dismissNotificationAsync(
       response.notification.request.identifier
@@ -73,18 +73,7 @@ async function processResponse(
   }
 
   if (action === MEDICATION_ACTIONS.TAKEN) {
-    try {
-      await markDoseTaken(doseId);
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith('Stock insuficiente.')) {
-        await cancelDoseReminder(doseId);
-        await Notifications.dismissNotificationAsync(
-          response.notification.request.identifier
-        );
-      }
-      throw error;
-    }
-
+    await markDoseTaken(doseId);
     return;
   }
 
@@ -163,6 +152,33 @@ if (!TaskManager.isTaskDefined(BACKGROUND_NOTIFICATION_TASK)) {
   );
 }
 
+let taskRegistrationPromise: Promise<void> | null = null;
+
+function registerBackgroundNotificationTask(): Promise<void> {
+  if (Platform.OS === 'web') return Promise.resolve();
+  if (taskRegistrationPromise) return taskRegistrationPromise;
+
+  taskRegistrationPromise = (async () => {
+    const registered = await TaskManager.isTaskRegisteredAsync(
+      BACKGROUND_NOTIFICATION_TASK
+    );
+    if (!registered) {
+      await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
+    }
+  })().catch((error: unknown) => {
+    taskRegistrationPromise = null;
+    throw error;
+  });
+
+  return taskRegistrationPromise;
+}
+
+// Expo Router imports this module from the root layout. Register the task
+// immediately at module load so Android can start it without mounting React.
+void registerBackgroundNotificationTask().catch((error: unknown) => {
+  console.error('No se pudo registrar la tarea de acciones:', error);
+});
+
 let initializationPromise: Promise<void> | null = null;
 
 export function initializeNotificationActionHandling(): Promise<void> {
@@ -171,12 +187,7 @@ export function initializeNotificationActionHandling(): Promise<void> {
   initializationPromise = (async () => {
     if (Platform.OS === 'web') return;
 
-    const registered = await TaskManager.isTaskRegisteredAsync(
-      BACKGROUND_NOTIFICATION_TASK
-    );
-    if (!registered) {
-      await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
-    }
+    await registerBackgroundNotificationTask();
 
     Notifications.addNotificationResponseReceivedListener((response) => {
       void consumeResponse(response).catch((error: unknown) => {
