@@ -186,7 +186,7 @@ function createEmptySchedule(key: number): ScheduleDraft {
     doseAmount: '',
     doseUnit: '',
     doseUnitCustom: false,
-    unitsPerDose: '',
+    unitsPerDose: '1',
   };
 }
 
@@ -349,7 +349,9 @@ export default function NewMedicationScreen() {
   const inputRefs = useRef(new Map<string, InputRef>());
   const containerRefs = useRef(new Map<string, ContainerRef>());
   const [name, setName] = useState('');
-  const [dosage, setDosage] = useState('');
+  const [doseAmount, setDoseAmount] = useState('');
+  const [doseUnit, setDoseUnit] = useState('');
+  const [doseUnitCustom, setDoseUnitCustom] = useState(false);
   const [notes, setNotes] = useState('');
   const [form, setForm] = useState<MedicationForm>('tablet');
   const [color, setColor] = useState<MedicationColor>('white');
@@ -409,7 +411,11 @@ export default function NewMedicationScreen() {
         if (!active) return;
 
         setName(medication.name);
-        setDosage(medication.dosage);
+        const storedDose = /^(\\d+(?:[.,]\\d+)?)\\s+(.+)$/.exec(medication.dosage.trim());
+        setDoseAmount(storedDose?.[1] ?? '');
+        const storedUnit = storedDose?.[2] ?? '';
+        setDoseUnit(storedUnit);
+        setDoseUnitCustom(Boolean(storedUnit) && !DOSE_UNIT_OPTIONS.includes(storedUnit));
         setNotes(medication.notes ?? '');
         setForm(medication.form);
         setColor(medication.color);
@@ -442,10 +448,10 @@ export default function NewMedicationScreen() {
             time: `${String(schedule.hour).padStart(2, '0')}:${String(
               schedule.minute
             ).padStart(2, '0')}`,
-            doseAmount: String(schedule.dose_amount),
-            doseUnit: schedule.dose_unit,
-            doseUnitCustom: !DOSE_UNIT_OPTIONS.includes(schedule.dose_unit),
-            unitsPerDose: String(schedule.units_per_dose),
+            doseAmount: '',
+            doseUnit: '',
+            doseUnitCustom: false,
+            unitsPerDose: String(schedule.units_per_dose ?? 1),
           }));
 
         if (medication.frequency_type === 'as_needed') {
@@ -454,10 +460,10 @@ export default function NewMedicationScreen() {
           );
           if (template) {
             setSosDose({
-              doseAmount: String(template.dose_amount),
-              doseUnit: template.dose_unit,
-              doseUnitCustom: !DOSE_UNIT_OPTIONS.includes(template.dose_unit),
-              unitsPerDose: String(template.units_per_dose),
+              doseAmount: '',
+              doseUnit: '',
+              doseUnitCustom: false,
+              unitsPerDose: String(template.units_per_dose ?? 1),
             });
           }
           setSchedules([createEmptySchedule(0)]);
@@ -541,21 +547,17 @@ export default function NewMedicationScreen() {
   );
 
   function getFocusableFieldKeys(): string[] {
-    const fields = ['name', 'dosage', 'notes'];
+    const fields = ['name', 'doseAmount', 'notes'];
     if (trackStock) fields.push('stock', 'threshold');
     fields.push('startDate', 'endDate');
 
     if (frequency === 'interval') fields.push('intervalHours');
     if (frequency === 'as_needed') {
-      fields.push('sosAmount');
-      if (sosDose.doseUnitCustom) fields.push('sosUnit');
       fields.push('sosUnits');
     } else {
       for (const schedule of schedules) {
         const prefix = `schedule-${schedule.key}`;
-        fields.push(`${prefix}-time`, `${prefix}-amount`);
-        if (schedule.doseUnitCustom) fields.push(`${prefix}-unit`);
-        fields.push(`${prefix}-units`);
+        fields.push(`${prefix}-time`, `${prefix}-units`);
       }
     }
 
@@ -564,7 +566,7 @@ export default function NewMedicationScreen() {
 
   function isFieldValueValid(field: string): boolean {
     if (field === 'name') return Boolean(name.trim());
-    if (field === 'dosage') return Boolean(dosage.trim());
+    if (field === 'doseAmount') return !doseAmount.trim() || parsePositiveNumber(doseAmount) !== null;
     if (field === 'stock') return parseNonNegativeNumber(stock) !== null;
     if (field === 'threshold') {
       return parseNonNegativeNumber(threshold) !== null;
@@ -583,11 +585,7 @@ export default function NewMedicationScreen() {
       const interval = Number(intervalHours);
       return Number.isInteger(interval) && interval > 0;
     }
-    if (field === 'sosAmount') {
-      return parsePositiveNumber(sosDose.doseAmount) !== null;
-    }
-    if (field === 'sosUnit') return Boolean(sosDose.doseUnit.trim());
-    if (field === 'sosUnits') {
+     if (field === 'sosUnits') {
       return parsePositiveNumber(sosDose.unitsPerDose) !== null;
     }
 
@@ -619,11 +617,7 @@ export default function NewMedicationScreen() {
             item.time === schedule.time
         );
       }
-      case 'amount':
-        return parsePositiveNumber(schedule.doseAmount) !== null;
-      case 'unit':
-        return Boolean(schedule.doseUnit.trim());
-      case 'units':
+       case 'units':
         return parsePositiveNumber(schedule.unitsPerDose) !== null;
       case 'weekday':
         return (
@@ -767,8 +761,12 @@ export default function NewMedicationScreen() {
       : null;
 
     if (!name.trim()) nextErrors.name = 'Ingresa el nombre del medicamento.';
-    if (!dosage.trim()) {
-      nextErrors.dosage = 'Ingresa la concentración o dosis descriptiva.';
+    const parsedDoseAmount = parsePositiveNumber(doseAmount);
+    if (doseAmount.trim() && parsedDoseAmount === null) {
+      nextErrors.doseAmount = 'Ingresa una cantidad mayor que cero.';
+    }
+    if (Boolean(doseAmount.trim()) !== Boolean(doseUnit.trim())) {
+      nextErrors.doseAmount = 'Completa cantidad y unidad, o deja ambos campos vacíos.';
     }
     if (trackStock && parsedStock === null) {
       nextErrors.stock = 'Ingresa un stock igual o mayor que cero.';
@@ -804,24 +802,17 @@ export default function NewMedicationScreen() {
 
     const scheduleInputs: MedicationScheduleInput[] = [];
     if (frequency === 'as_needed') {
-      const amount = parsePositiveNumber(sosDose.doseAmount);
       const units = parsePositiveNumber(sosDose.unitsPerDose);
-      if (amount === null) {
-        nextErrors.sosAmount = 'La cantidad farmacológica debe ser mayor que cero.';
-      }
-      if (!sosDose.doseUnit.trim()) {
-        nextErrors.sosUnit = 'Ingresa la unidad farmacológica.';
-      }
       if (units === null) {
         nextErrors.sosUnits = 'Las unidades por toma deben ser mayores que cero.';
       }
-      if (amount !== null && units !== null && sosDose.doseUnit.trim()) {
+      if (units !== null) {
         scheduleInputs.push({
           weekday: null,
           hour: 0,
           minute: 0,
-          dose_amount: amount,
-          dose_unit: sosDose.doseUnit.trim(),
+          dose_amount: parsedDoseAmount,
+          dose_unit: parsedDoseAmount !== null ? doseUnit.trim() : null,
           units_per_dose: units,
           enabled: false,
         });
@@ -835,17 +826,10 @@ export default function NewMedicationScreen() {
       for (const schedule of schedules) {
         const prefix = `schedule-${schedule.key}`;
         const time = parseTime(schedule.time);
-        const amount = parsePositiveNumber(schedule.doseAmount);
         const units = parsePositiveNumber(schedule.unitsPerDose);
 
         if (!time) nextErrors[`${prefix}-time`] = 'Usa una hora HH:mm válida.';
-        if (amount === null) {
-          nextErrors[`${prefix}-amount`] = 'Debe ser mayor que cero.';
-        }
-        if (!schedule.doseUnit.trim()) {
-          nextErrors[`${prefix}-unit`] = 'Ingresa la unidad farmacológica.';
-        }
-        if (units === null) {
+         if (units === null) {
           nextErrors[`${prefix}-units`] = 'Debe ser mayor que cero.';
         }
         if (
@@ -874,7 +858,7 @@ export default function NewMedicationScreen() {
           seenScheduleKeys.add(uniqueKey);
         }
 
-        if (time && amount !== null && units !== null && schedule.doseUnit.trim()) {
+        if (time && units !== null) {
           scheduleInputs.push({
             weekday:
               frequency === 'specific_days' || frequency === 'weekly'
@@ -884,8 +868,8 @@ export default function NewMedicationScreen() {
               frequency === 'monthly' ? schedule.dayOfMonth : null,
             hour: time.hour,
             minute: time.minute,
-            dose_amount: amount,
-            dose_unit: schedule.doseUnit.trim(),
+            dose_amount: parsedDoseAmount,
+            dose_unit: parsedDoseAmount !== null ? doseUnit.trim() : null,
             units_per_dose: units,
           });
         }
@@ -900,7 +884,7 @@ export default function NewMedicationScreen() {
     return {
       medicationInput: {
         name: name.trim(),
-        dosage: dosage.trim(),
+        dosage: parsedDoseAmount !== null ? `${parsedDoseAmount} ${doseUnit.trim()}` : '',
         form,
         color,
         secondary_color: secondaryColor,
@@ -1102,11 +1086,28 @@ export default function NewMedicationScreen() {
           />
           <InputField
             {...getKeyboardProps('dosage')}
-            label="Dosis o concentración descriptiva (ej. 500 mg)"
-            value={dosage}
-            onChangeText={setDosage}
-            fieldError={errors.dosage}
+            label="Cantidad (opcional)"
+            value={doseAmount}
+            onChangeText={setDoseAmount}
+            fieldError={errors.doseAmount}
+            keyboardType="decimal-pad"
           />
+          <DoseUnitSelector
+            value={doseUnit}
+            custom={doseUnitCustom}
+            onSelect={(unit, custom) => {
+              setDoseUnit(unit);
+              setDoseUnitCustom(custom);
+            }}
+          />
+          {doseUnitCustom ? (
+            <InputField
+              {...getKeyboardProps('doseUnitCustom')}
+              label="Unidad personalizada"
+              value={doseUnit}
+              onChangeText={setDoseUnit}
+            />
+          ) : null}
           <InputField
             {...getKeyboardProps('notes')}
             label="Notas (opcional)"
@@ -1290,19 +1291,18 @@ export default function NewMedicationScreen() {
           <Text style={stylesForTheme.sectionTitle}>Vigencia</Text>
           <InputField
             {...getKeyboardProps('startDate')}
-            label="Fecha de inicio (DD/MM/AAAA)"
+            label="Fecha de inicio"
             value={startDate}
             onChangeText={(value) =>
               setStartDate(formatArgentineDateInput(value))
             }
             fieldError={errors.startDate}
-            placeholder="DD/MM/AAAA"
             keyboardType="number-pad"
             maxLength={10}
           />
           <InputField
             {...getKeyboardProps('endDate')}
-            label="Fecha de finalización (opcional, DD/MM/AAAA)"
+            label="Fecha de finalización (opcional)"
             value={endDate}
             onChangeText={(value) =>
               setEndDate(formatArgentineDateInput(value))
@@ -1389,41 +1389,11 @@ export default function NewMedicationScreen() {
               <View style={styles.twoColumns}>
                 <InputField
                   {...getKeyboardProps('sosAmount')}
-                  label="Cantidad farmacológica"
-                  value={sosDose.doseAmount}
-                  onChangeText={(doseAmount) =>
-                    setSosDose((current) => ({ ...current, doseAmount }))
-                  }
-                  fieldError={errors.sosAmount}
-                  keyboardType="decimal-pad"
-                />
-                <DoseUnitSelector
-                  value={sosDose.doseUnit}
-                  custom={sosDose.doseUnitCustom}
-                  fieldError={errors.sosUnit}
-                  onSelect={(doseUnit, doseUnitCustom) => {
-                    setSosDose((current) => ({
-                      ...current,
-                      doseUnit,
-                      doseUnitCustom,
-                    }));
-                    if (doseUnit.trim()) clearFieldError('sosUnit');
-                  }}
-                />
+                <Text style={stylesForTheme.helperText}>
+                  Dosis farmacológica: {parsedDoseAmount !== null ? `${parsedDoseAmount} ${doseUnit}` : 'No especificada'}
+                </Text>
               </View>
-              {sosDose.doseUnitCustom ? (
-                <InputField
-                  {...getKeyboardProps('sosUnit')}
-                  label="Unidad farmacológica personalizada"
-                  value={sosDose.doseUnit}
-                  onChangeText={(doseUnit) => {
-                    setSosDose((current) => ({ ...current, doseUnit }));
-                    if (doseUnit.trim()) clearFieldError('sosUnit');
-                  }}
-                  fieldError={errors.sosUnit}
-                />
-              ) : null}
-              <InputField
+               <InputField
                 {...getKeyboardProps('sosUnits')}
                 label={
                   isLiquidForm(form)
@@ -1535,54 +1505,20 @@ export default function NewMedicationScreen() {
                     <View style={styles.twoColumns}>
                       <InputField
                         {...getKeyboardProps(`${prefix}-time`)}
-                        label="Hora (HH:mm)"
+                        label="Hora"
                         value={schedule.time}
                         onChangeText={(time) =>
                           updateSchedule(schedule.key, { time })
                         }
                         fieldError={errors[`${prefix}-time`]}
-                        placeholder="08:30"
+                        placeholder=""
                         keyboardType="numbers-and-punctuation"
                       />
-                      <InputField
-                        {...getKeyboardProps(`${prefix}-amount`)}
-                        label="Cantidad farmacológica"
-                        value={schedule.doseAmount}
-                        onChangeText={(doseAmount) =>
-                          updateSchedule(schedule.key, { doseAmount })
-                        }
-                        fieldError={errors[`${prefix}-amount`]}
-                        keyboardType="decimal-pad"
-                      />
+                      <Text style={stylesForTheme.helperText}>
+                        Dosis: {parsedDoseAmount !== null ? `${parsedDoseAmount} ${doseUnit}` : 'No especificada'}
+                      </Text>
                     </View>
-                    <View style={styles.twoColumns}>
-                      <DoseUnitSelector
-                        value={schedule.doseUnit}
-                        custom={schedule.doseUnitCustom}
-                        fieldError={errors[`${prefix}-unit`]}
-                        onSelect={(doseUnit, doseUnitCustom) =>
-                          selectScheduleDoseUnit(
-                            schedule.key,
-                            doseUnit,
-                            doseUnitCustom
-                          )
-                        }
-                      />
-                    </View>
-                    {schedule.doseUnitCustom ? (
-                      <InputField
-                        {...getKeyboardProps(`${prefix}-unit`)}
-                        label="Unidad farmacológica personalizada"
-                        value={schedule.doseUnit}
-                        onChangeText={(doseUnit) => {
-                          updateSchedule(schedule.key, { doseUnit });
-                          if (doseUnit.trim()) {
-                            clearFieldError(`${prefix}-unit`);
-                          }
-                        }}
-                        fieldError={errors[`${prefix}-unit`]}
-                      />
-                    ) : null}
+
                     <InputField
                       {...getKeyboardProps(`${prefix}-units`)}
                       label={
