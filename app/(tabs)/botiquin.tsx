@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,6 +18,7 @@ import {
   Surface,
   FAB,
   TextInput as PaperTextInput,
+  IconButton,
 } from 'react-native-paper';
 
 import { MedicationColorIndicator } from '@/components/MedicationColorIndicator';
@@ -41,12 +41,6 @@ import {
   getSchedulesForMedication,
   type MedicationSchedule,
 } from '@/src/database/scheduleRepository';
-import {
-  chooseMedicationSound,
-  getActiveMedicationSound,
-  restoreDefaultMedicationSound,
-  type MedicationSoundSelection,
-} from '@/src/services/medicationSound';
 
 const FORM_LABELS: Record<MedicationForm, string> = {
   tablet: 'Comprimido',
@@ -167,11 +161,6 @@ export default function MedicineCabinetScreen() {
   >(null);
   const [deletionError, setDeletionError] = useState('');
   const [feedback, setFeedback] = useState('');
-  const [soundSelection, setSoundSelection] =
-    useState<MedicationSoundSelection | null>(null);
-  const [loadingSound, setLoadingSound] = useState(false);
-  const [savingSound, setSavingSound] = useState(false);
-  const [soundError, setSoundError] = useState('');
 
   const loadInventory = useCallback(async () => {
     const request = ++requestId.current;
@@ -212,75 +201,6 @@ export default function MedicineCabinetScreen() {
       };
     }, [loadInventory])
   );
-
-  useFocusEffect(
-    useCallback(() => {
-      if (Platform.OS !== 'android') return;
-
-      let active = true;
-      setLoadingSound(true);
-      setSoundError('');
-
-      void getActiveMedicationSound()
-        .then((selection) => {
-          if (active) setSoundSelection(selection);
-        })
-        .catch((error: unknown) => {
-          if (active) {
-            setSoundError(
-              error instanceof Error
-                ? error.message
-                : 'No se pudo cargar el sonido de los recordatorios.'
-            );
-          }
-        })
-        .finally(() => {
-          if (active) setLoadingSound(false);
-        });
-
-      return () => {
-        active = false;
-      };
-    }, [])
-  );
-
-  async function selectReminderSound(): Promise<void> {
-    if (savingSound) return;
-    setSavingSound(true);
-    setSoundError('');
-
-    try {
-      const selection = await chooseMedicationSound();
-      if (selection) setSoundSelection(selection);
-    } catch (error) {
-      setSoundError(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo guardar el sonido seleccionado.'
-      );
-    } finally {
-      setSavingSound(false);
-    }
-  }
-
-  async function resetReminderSound(): Promise<void> {
-    if (savingSound) return;
-    setSavingSound(true);
-    setSoundError('');
-
-    try {
-      const selection = await restoreDefaultMedicationSound();
-      setSoundSelection(selection);
-    } catch (error) {
-      setSoundError(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo restaurar el sonido predeterminado.'
-      );
-    } finally {
-      setSavingSound(false);
-    }
-  }
 
   function openNewMedication(): void {
     router.push('/medicamento/nuevo');
@@ -512,88 +432,20 @@ export default function MedicineCabinetScreen() {
       style={[styles.container, { backgroundColor: palette.background }]}
       edges={['top', 'left', 'right']}
     >
-      <SectionHeader title="Botiquín" />
+      <SectionHeader
+        title="Botiquín"
+        rightAccessory={
+          <IconButton
+            icon="cog-outline"
+            accessibilityLabel="Abrir ajustes"
+            onPress={() => router.push('/ajustes')}
+          />
+        }
+      />
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {Platform.OS === 'android' ? (
-          <Surface
-            elevation={1}
-            style={[
-              styles.soundCard,
-              { backgroundColor: palette.surfaceCard },
-            ]}
-          >
-            <View style={styles.soundHeader}>
-              <MaterialCommunityIcons
-                name="music-note"
-                size={24}
-                color={palette.primary}
-              />
-              <View style={styles.soundDetails}>
-                <Text
-                  style={[
-                    styles.soundTitle,
-                    { color: palette.textPrimary },
-                  ]}
-                >
-                  Sonido de recordatorios
-                </Text>
-                <Text
-                  style={[
-                    styles.soundName,
-                    { color: palette.textSecondary },
-                  ]}
-                >
-                  {loadingSound
-                    ? 'Cargando sonido...'
-                    : soundSelection?.name ?? 'No se pudo cargar el sonido'}
-                </Text>
-                {Number(Platform.Version) < 26 ? (
-                  <Text
-                    style={[
-                      styles.soundHint,
-                      { color: palette.textSecondary },
-                    ]}
-                  >
-                    En Android 7, las notificaciones usarán el sonido
-                    predeterminado; los tonos personalizados requieren Android
-                    8 o posterior.
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-            <View style={styles.soundActions}>
-              <Button
-                compact
-                mode="outlined"
-                icon="music-note-plus"
-                onPress={() => void selectReminderSound()}
-                loading={savingSound}
-                disabled={savingSound || loadingSound}
-              >
-                Elegir otro tono
-              </Button>
-              <Button
-                compact
-                mode="text"
-                icon="restore"
-                onPress={() => void resetReminderSound()}
-                loading={savingSound}
-                disabled={savingSound || loadingSound}
-              >
-                Usar predeterminado
-              </Button>
-            </View>
-            {soundError ? (
-              <HelperText type="error" visible>
-                {soundError}
-              </HelperText>
-            ) : null}
-          </Surface>
-        ) : null}
-
         {loading ? (
           <ActivityIndicator
             style={styles.loading}
@@ -1109,42 +961,13 @@ const styles = StyleSheet.create({
     right: 16,
     bottom: 16,
   },
-  soundCard: {
-    marginBottom: 16,
-    padding: 16,
-    borderRadius: 24,
-    gap: 12,
-  },
-  soundHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  soundDetails: {
-    flex: 1,
-  },
-  soundTitle: {
-    fontFamily: fontFamilies.semiBold,
-    fontSize: 15,
-    lineHeight: 21,
-  },
-  soundName: {
-    fontFamily: fontFamilies.regular,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  soundHint: {
-    marginTop: 4,
-    fontFamily: fontFamilies.regular,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  soundActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 4,
-  },
+
+
+
+
+
+
+
   loading: {
     marginTop: 32,
   },
