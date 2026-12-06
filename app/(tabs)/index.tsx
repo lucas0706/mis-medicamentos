@@ -55,6 +55,7 @@ import {
   startOfLocalWeek,
 } from '@/src/utils/localDate';
 import { getVisibleScheduledDoses } from '@/src/utils/reminderVisibility';
+import { addMedicationNotificationActionListener } from '@/src/services/notificationActions';
 
 const FORM_LABELS: Record<MedicationForm, string> = {
   tablet: 'Comprimido',
@@ -184,10 +185,15 @@ export default function TodayScreen() {
           if (state === 'active') void loadDay();
         }
       );
+      const notificationActionSubscription =
+        addMedicationNotificationActionListener(() => {
+          void loadDay();
+        });
       void loadDay();
       return () => {
         requestId.current += 1;
         appStateSubscription.remove();
+        notificationActionSubscription();
       };
     }, [loadDay])
   );
