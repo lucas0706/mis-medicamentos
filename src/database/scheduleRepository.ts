@@ -12,8 +12,8 @@ export interface MedicationSchedule {
   day_of_month: number | null;
   hour: number;
   minute: number;
-  dose_amount: number;
-  dose_unit: string;
+  dose_amount: number | null;
+  dose_unit: string | null;
   units_per_dose: number;
   enabled: number;
 }
@@ -23,8 +23,8 @@ export interface MedicationScheduleInput {
   day_of_month?: number | null;
   hour: number;
   minute: number;
-  dose_amount: number;
-  dose_unit: string;
+  dose_amount: number | null;
+  dose_unit: string | null;
   units_per_dose: number;
   enabled?: boolean;
 }
@@ -72,12 +72,13 @@ function validateSchedule(schedule: MedicationScheduleInput): void {
     throw new Error('Un horario no puede tener día semanal y mensual a la vez.');
   }
 
-  if (!Number.isFinite(schedule.dose_amount) || schedule.dose_amount <= 0) {
-    throw new Error('La dosis debe ser mayor que cero.');
+  const hasAmount = schedule.dose_amount !== null;
+  const hasUnit = Boolean(schedule.dose_unit?.trim());
+  if (hasAmount !== hasUnit) {
+    throw new Error('Completa cantidad y unidad farmacológica, o deja ambos vacíos.');
   }
-
-  if (!schedule.dose_unit.trim()) {
-    throw new Error('La unidad de dosis es obligatoria.');
+  if (hasAmount && (!Number.isFinite(schedule.dose_amount) || schedule.dose_amount! <= 0)) {
+    throw new Error('La dosis debe ser mayor que cero.');
   }
 
   if (
@@ -158,7 +159,7 @@ export async function createSchedule(
     schedule.hour,
     schedule.minute,
     schedule.dose_amount,
-    schedule.dose_unit.trim(),
+    schedule.dose_unit?.trim() || null,
     schedule.units_per_dose,
     schedule.enabled === false ? 0 : 1
   );
@@ -201,7 +202,7 @@ export async function updateSchedule(
     schedule.hour,
     schedule.minute,
     schedule.dose_amount,
-    schedule.dose_unit.trim(),
+    schedule.dose_unit?.trim() || null,
     schedule.units_per_dose,
     schedule.enabled === false ? 0 : 1,
     scheduleId
