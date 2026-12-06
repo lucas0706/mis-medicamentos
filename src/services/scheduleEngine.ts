@@ -27,8 +27,8 @@ export interface ScheduleCandidate {
   day_of_month: number | null;
   hour: number;
   minute: number;
-  dose_amount: number;
-  dose_unit: string;
+  dose_amount: number | null;
+  dose_unit: string | null;
   units_per_dose: number;
   enabled: number;
 }
