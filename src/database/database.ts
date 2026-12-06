@@ -322,7 +322,7 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         notes TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-        FOREIGN KEY (medication_id) REFERENCES medications(id) ON DELETE CASCADE,
+        FOREIGN KEY (medication_id) REFERENCES medications(id) ON DELETE SET NULL,
         UNIQUE (medication_id, scheduled_at),
         CHECK (dose_amount IS NULL OR dose_amount > 0),
         CHECK (units_per_dose > 0)
