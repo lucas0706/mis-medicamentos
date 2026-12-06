@@ -77,10 +77,12 @@ function getSevenDayRange(): {
 }
 
 function formatDose(dose: PendingDoseRow): string {
-  const amount = `${dose.dose_amount} ${dose.dose_unit}`;
-  const units = `${dose.units_per_dose} unidad(es)`;
+  const amount = dose.dose_amount !== null && dose.dose_unit
+    ? `${dose.dose_amount} ${dose.dose_unit}`
+    : null;
+  const units = `${dose.units_per_dose ?? 1} unidad(es)`;
 
-  return `${amount} · ${units}`;
+  return amount ? `${amount} · ${units}` : units;
 }
 
 function platformReminderMatchesDose(
