@@ -1132,22 +1132,24 @@ export default function NewMedicationScreen() {
             fieldError={errors.name}
             autoCapitalize="sentences"
           />
-          <InputField
-            {...getKeyboardProps('doseAmount')}
-            label="Cantidad (opcional)"
-            value={doseAmount}
-            onChangeText={setDoseAmount}
-            fieldError={errors.doseAmount}
-            keyboardType="decimal-pad"
-          />
-          <DoseUnitSelector
-            value={doseUnit}
-            custom={doseUnitCustom}
-            onSelect={(unit, custom) => {
-              setDoseUnit(unit);
-              setDoseUnitCustom(custom);
-            }}
-          />
+          <View style={styles.twoColumns}>
+            <InputField
+              {...getKeyboardProps('doseAmount')}
+              label="Cantidad (opcional)"
+              value={doseAmount}
+              onChangeText={setDoseAmount}
+              fieldError={errors.doseAmount}
+              keyboardType="decimal-pad"
+            />
+            <DoseUnitSelector
+              value={doseUnit}
+              custom={doseUnitCustom}
+              onSelect={(unit, custom) => {
+                setDoseUnit(unit);
+                setDoseUnitCustom(custom);
+              }}
+            />
+          </View>
           {doseUnitCustom ? (
             <InputField
               {...getKeyboardProps('doseUnitCustom')}
