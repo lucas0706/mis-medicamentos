@@ -408,6 +408,7 @@ export default function NewMedicationScreen() {
   const [doseAmount, setDoseAmount] = useState('');
   const [doseUnit, setDoseUnit] = useState('');
   const [doseUnitCustom, setDoseUnitCustom] = useState(false);
+  const [legacyDosage, setLegacyDosage] = useState('');
   const [notes, setNotes] = useState('');
   const [form, setForm] = useState<MedicationForm>('tablet');
   const [color, setColor] = useState<MedicationColor>('white');
@@ -469,6 +470,7 @@ export default function NewMedicationScreen() {
         setName(medication.name);
         const storedDose = /^(\d+(?:[.,]\d+)?)\s*(.+)$/.exec(medication.dosage.trim());
         setDoseAmount(storedDose?.[1] ?? '');
+        setLegacyDosage(storedDose ? '' : medication.dosage);
         const storedUnit = storedDose?.[2] ?? '';
         setDoseUnit(storedUnit);
         setDoseUnitCustom(Boolean(storedUnit) && !DOSE_UNIT_OPTIONS.includes(storedUnit));
@@ -934,7 +936,7 @@ export default function NewMedicationScreen() {
     return {
       medicationInput: {
         name: name.trim(),
-        dosage: parsedDoseAmount !== null ? `${parsedDoseAmount} ${doseUnit.trim()}` : '',
+        dosage: parsedDoseAmount !== null ? `${parsedDoseAmount} ${doseUnit.trim()}` : legacyDosage,
         form,
         color,
         secondary_color: secondaryColor,
@@ -1139,7 +1141,10 @@ export default function NewMedicationScreen() {
               {...getKeyboardProps('doseAmount')}
               label="Cantidad (opcional)"
               value={doseAmount}
-              onChangeText={setDoseAmount}
+              onChangeText={(value) => {
+                setDoseAmount(value);
+                setLegacyDosage('');
+              }}
               fieldError={errors.doseAmount}
               keyboardType="decimal-pad"
             />
@@ -1157,7 +1162,10 @@ export default function NewMedicationScreen() {
               {...getKeyboardProps('doseUnitCustom')}
               label="Unidad personalizada"
               value={doseUnit}
-              onChangeText={setDoseUnit}
+              onChangeText={(value) => {
+                setDoseUnit(value);
+                setLegacyDosage('');
+              }}
             />
           ) : null}
           <InputField
