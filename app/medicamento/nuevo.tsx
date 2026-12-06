@@ -157,6 +157,11 @@ const DOSE_UNIT_OPTIONS = [
   'gotas',
   'UI',
   'unidades',
+  'mEq',
+  '%',
+  'mg/ml',
+  'mcg/ml',
+  'UI/ml',
 ];
 
 const FORM_LABELS: Record<MedicationForm, string> = {
