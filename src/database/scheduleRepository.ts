@@ -296,7 +296,7 @@ export async function replaceMedicationSchedules(
         schedule.hour,
         schedule.minute,
         schedule.dose_amount,
-        schedule.dose_unit.trim(),
+        schedule.dose_unit?.trim() || null,
         schedule.units_per_dose,
         schedule.enabled === false ? 0 : 1
       );
