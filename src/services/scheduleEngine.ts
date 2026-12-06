@@ -36,8 +36,8 @@ export interface ScheduleCandidate {
 export interface DoseScheduleCandidate {
   medication_id: string;
   scheduled_at: string;
-  dose_amount: number;
-  dose_unit: string;
+  dose_amount: number | null;
+  dose_unit: string | null;
   units_per_dose: number;
 }
 
