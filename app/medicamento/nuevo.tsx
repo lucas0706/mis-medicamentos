@@ -603,7 +603,9 @@ export default function NewMedicationScreen() {
   );
 
   function getFocusableFieldKeys(): string[] {
-    const fields = ['name', 'doseAmount', 'doseUnitCustom', 'notes'];
+    const fields = ['name', 'doseAmount'];
+    if (doseUnitCustom) fields.push('doseUnitCustom');
+    fields.push('notes');
     if (trackStock) fields.push('stock', 'threshold');
     fields.push('startDate', 'endDate');
 
