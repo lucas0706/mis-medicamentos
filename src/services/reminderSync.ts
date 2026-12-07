@@ -453,9 +453,46 @@ async function performMedicationReminderSync(
   const currentReminderIds = new Set<string>();
 
   for (const reminder of reminderRows) {
+    // Older app versions stored snoozes with reminder_type='dose'. Detect those
+    // rows from the notification payload before applying the normal-dose rules.
+    let isSnooze = reminder.reminder_type === 'snooze';
+    if (!isSnooze && reminder.dose_id) {
+      const platformNotification = platformNotificationsById.get(
+        reminder.notification_id
+      );
+      const notificationScheduledAt =
+        platformNotification?.content.data?.scheduledAt;
+      if (
+        typeof notificationScheduledAt === 'string' &&
+        notificationScheduledAt === reminder.scheduled_at
+      ) {
+        const originalDose = await db.getFirstAsync<{ scheduled_at: string }>(
+          'SELECT scheduled_at FROM dose_logs WHERE id = ? AND status = ?',
+          reminder.dose_id,
+          'pending'
+        );
+        if (
+          originalDose &&
+          originalDose.scheduled_at !== reminder.scheduled_at
+        ) {
+          isSnooze = true;
+          await withDatabaseTransaction(db, async (transaction) => {
+            await transaction.runAsync(
+              `UPDATE notification_reminders
+               SET reminder_type = 'snooze'
+               WHERE id = ? AND notification_id = ?
+                 AND status IN ('scheduled', 'delivered')`,
+              reminder.id,
+              reminder.notification_id
+            );
+          });
+        }
+      }
+    }
+
     // A snooze has its own due time, independent of dose_logs.scheduled_at.
     // Preserve it while the underlying dose and medication remain eligible.
-    if (reminder.reminder_type === 'snooze') {
+    if (isSnooze) {
       try {
         const stillPending = await isReminderDoseStillPending(reminder);
         if (!stillPending) {
