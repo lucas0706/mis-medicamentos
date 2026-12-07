@@ -469,6 +469,15 @@ async function performMedicationReminderSync(
           continue;
         }
 
+        // If Android still lists the notification, protect it from the orphan
+        // cleanup even when its due time has just passed.
+        const platformNotificationExists = platformNotificationsById.has(
+          reminder.notification_id
+        );
+        if (platformNotificationExists) {
+          currentReminderIds.add(reminder.notification_id);
+        }
+
         if (snoozeAt.getTime() <= now.getTime()) {
           if (reminder.status === 'scheduled') {
             await updateReminderStatus(reminder, 'delivered');
@@ -476,9 +485,9 @@ async function performMedicationReminderSync(
           continue;
         }
 
-        // Protect the notification from the orphan-notification cleanup below.
+        // Keep future snoozes registered so orphan cleanup cannot cancel them.
         currentReminderIds.add(reminder.notification_id);
-        if (platformNotificationsById.has(reminder.notification_id)) {
+        if (platformNotificationExists) {
           result.alreadyScheduled++;
         }
       } catch (error) {
