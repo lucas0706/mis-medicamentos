@@ -43,6 +43,7 @@ interface ReminderRow {
   dose_id: string | null;
   notification_id: string;
   scheduled_at: string;
+  reminder_type: 'dose' | 'snooze' | string;
   status: 'scheduled' | 'delivered' | 'cancelled' | 'completed';
 }
 
@@ -152,7 +153,7 @@ async function cancelReminderByNotificationId(
 ): Promise<void> {
   const db = await getDatabase();
   const reminder = await db.getFirstAsync<ReminderRow>(
-    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, status
+    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, reminder_type, status
      FROM notification_reminders
      WHERE notification_id = ?
        AND status IN ('scheduled', 'delivered')`,
@@ -240,7 +241,7 @@ async function getReminderForDose(doseId: string): Promise<ReminderRow | null> {
   const db = await getDatabase();
 
   return await db.getFirstAsync<ReminderRow>(
-    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, status
+    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, reminder_type, status
      FROM notification_reminders
      WHERE dose_id = ?`,
     doseId
@@ -263,6 +264,7 @@ async function saveScheduledReminder(
          SET medication_id = ?,
              notification_id = ?,
              scheduled_at = ?,
+             reminder_type = 'dose',
              status = 'scheduled'
          WHERE id = ?
            AND notification_id = ?
@@ -432,7 +434,7 @@ async function performMedicationReminderSync(
   }
 
   const reminderRows = await db.getAllAsync<ReminderRow>(
-    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, status
+    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, reminder_type, status
      FROM notification_reminders
      WHERE status IN ('scheduled', 'delivered')`
   );
@@ -451,6 +453,44 @@ async function performMedicationReminderSync(
   const currentReminderIds = new Set<string>();
 
   for (const reminder of reminderRows) {
+    // A snooze has its own due time, independent of dose_logs.scheduled_at.
+    // Preserve it while the underlying dose and medication remain eligible.
+    if (reminder.reminder_type === 'snooze') {
+      try {
+        const stillPending = await isReminderDoseStillPending(reminder);
+        if (!stillPending) {
+          await cancelReminderRow(reminder, result);
+          continue;
+        }
+
+        const snoozeAt = new Date(reminder.scheduled_at);
+        if (Number.isNaN(snoozeAt.getTime())) {
+          await cancelReminderRow(reminder, result);
+          continue;
+        }
+
+        if (snoozeAt.getTime() <= now.getTime()) {
+          if (reminder.status === 'scheduled') {
+            await updateReminderStatus(reminder, 'delivered');
+          }
+          continue;
+        }
+
+        // Protect the notification from the orphan-notification cleanup below.
+        currentReminderIds.add(reminder.notification_id);
+        if (platformNotificationsById.has(reminder.notification_id)) {
+          result.alreadyScheduled++;
+        }
+      } catch (error) {
+        result.errors.push(
+          `No se pudo verificar el snooze ${reminder.id}: ${getErrorMessage(error)}`
+        );
+        // On read failure, preserving a possibly valid reminder is safer.
+        currentReminderIds.add(reminder.notification_id);
+      }
+      continue;
+    }
+
     const dose = reminder.dose_id
       ? desiredDoses.get(reminder.dose_id)
       : undefined;
@@ -652,7 +692,7 @@ export async function cancelDoseReminder(doseId: string): Promise<void> {
   const db = await getDatabase();
 
   const reminders = await db.getAllAsync<ReminderRow>(
-    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, status
+    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, reminder_type, status
      FROM notification_reminders
      WHERE dose_id = ? AND status IN ('scheduled', 'delivered')`,
     doseId
@@ -669,7 +709,7 @@ export async function completeDoseReminder(
 ): Promise<void> {
   const db = await getDatabase();
   const reminders = await db.getAllAsync<ReminderRow>(
-    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, status
+    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, reminder_type, status
      FROM notification_reminders
      WHERE dose_id = ? AND status IN ('scheduled', 'delivered')`,
     doseId
@@ -699,7 +739,7 @@ export async function snoozeDoseReminder(
 ): Promise<boolean> {
   const db = await getDatabase();
   const reminder = await db.getFirstAsync<ReminderRow>(
-    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, status
+    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, reminder_type, status
      FROM notification_reminders
      WHERE dose_id = ?
        AND notification_id = ?
@@ -818,6 +858,7 @@ export async function snoozeDoseReminder(
         `UPDATE notification_reminders
          SET notification_id = ?,
              scheduled_at = ?,
+             reminder_type = 'snooze',
              status = 'scheduled'
          WHERE id = ?
            AND notification_id = ?
@@ -869,7 +910,7 @@ export async function cancelMedicationReminders(
   const db = await getDatabase();
 
   const reminders = await db.getAllAsync<ReminderRow>(
-    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, status
+    `SELECT id, medication_id, dose_id, notification_id, scheduled_at, reminder_type, status
      FROM notification_reminders
      WHERE medication_id = ? AND status IN ('scheduled', 'delivered')`,
     medicationId
