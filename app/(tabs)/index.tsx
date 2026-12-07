@@ -39,6 +39,8 @@ import {
   getDoseById,
   markDoseTaken,
   recordAsNeededDose,
+  markDoseSkipped,
+  restoreDoseToPending,
   undoDoseTaken,
   type DoseLog,
 } from '@/src/database/doseRepository';
@@ -371,6 +373,72 @@ export default function TodayScreen() {
     }
 
     setBusyDoseId(null);
+  }
+
+  async function changeDoseSkipped(
+    dose: DoseLog,
+    restore: boolean
+  ): Promise<void> {
+    setBusyDoseId(dose.id);
+
+    try {
+      if (restore) {
+        await restoreDoseToPending(dose.id);
+      } else {
+        await markDoseSkipped(dose.id);
+      }
+
+      const updatedDose = await getDoseById(dose.id);
+      if (!updatedDose) {
+        throw new Error('No se pudo recuperar el registro actualizado.');
+      }
+
+      updateDoseLog(updatedDose);
+      setFeedback(
+        restore
+          ? 'Toma restaurada. Volvió a quedar pendiente.'
+          : 'Toma omitida. Su recordatorio fue cancelado.'
+      );
+    } catch (error) {
+      let updatedDose: DoseLog | null = null;
+      try {
+        updatedDose = await getDoseById(dose.id);
+        if (updatedDose) updateDoseLog(updatedDose);
+      } catch {
+        // Se conserva el estado local si tampoco se puede consultar SQLite.
+      }
+
+      if (updatedDose?.status === (restore ? 'pending' : 'skipped')) {
+        setFeedback(
+          restore
+            ? 'La toma quedó pendiente, pero hubo un problema al sincronizar su recordatorio.'
+            : 'La toma quedó omitida, pero hubo un problema al cancelar su recordatorio.'
+        );
+      } else {
+        setFeedback(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo actualizar el estado de la toma.'
+        );
+      }
+    } finally {
+      setBusyDoseId(null);
+    }
+  }
+
+  function requestDoseSkipped(dose: DoseLog): void {
+    Alert.alert(
+      'Omitir toma',
+      '¿Querés marcar esta dosis como omitida? Su recordatorio será cancelado.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Omitir toma',
+          style: 'destructive',
+          onPress: () => void changeDoseSkipped(dose, false),
+        },
+      ]
+    );
   }
 
   function getStockWarning(
@@ -760,15 +828,29 @@ export default function TodayScreen() {
                         </View>
                       </View>
                       {dose.status === 'pending' ? (
-                        <Button
-                          mode="contained-tonal"
-                          icon="check"
-                          onPress={() => requestScheduledDoseTaken(dose)}
-                          loading={busyDoseId === dose.id}
-                          disabled={busyDoseId !== null}
-                        >
-                          Marcar tomada
-                        </Button>
+                        <View style={styles.doseActions}>
+                          <Button
+                            mode="contained-tonal"
+                            icon="check"
+                            onPress={() => requestScheduledDoseTaken(dose)}
+                            loading={busyDoseId === dose.id}
+                            disabled={busyDoseId !== null}
+                            style={styles.doseActionButton}
+                            compact
+                          >
+                            Marcar tomada
+                          </Button>
+                          <Button
+                            mode="outlined"
+                            icon="skip-next"
+                            onPress={() => requestDoseSkipped(dose)}
+                            disabled={busyDoseId !== null}
+                            style={styles.doseActionButton}
+                            compact
+                          >
+                            Omitir
+                          </Button>
+                        </View>
                       ) : dose.status === 'taken' ? (
                         <Button
                           mode="text"
@@ -779,7 +861,17 @@ export default function TodayScreen() {
                         >
                           Deshacer
                         </Button>
-                      ) : null}
+                      ) : (
+                        <Button
+                          mode="text"
+                          icon="restore"
+                          onPress={() => void changeDoseSkipped(dose, true)}
+                          loading={busyDoseId === dose.id}
+                          disabled={busyDoseId !== null}
+                        >
+                          Restaurar toma
+                        </Button>
+                      )}
                     </Surface>
                   );
                 })}
@@ -1031,6 +1123,13 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: 22,
     gap: 10,
+  },
+  doseActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  doseActionButton: {
+    flex: 1,
   },
   doseCardHeader: {
     flexDirection: 'row',
