@@ -1,0 +1,48 @@
+name: Android Production APK
+
+on:
+  push:
+    branches:
+      - fix/reminder-sync-delivered-and-serialization
+    paths:
+      - "app/**"
+      - "src/**"
+      - "components/**"
+      - "constants/**"
+      - "assets/**"
+      - "plugins/**"
+      - "android/**"
+      - "app.json"
+      - "eas.json"
+      - "package.json"
+      - "package-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-production-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build production APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Android APK with EAS
+        run: npx eas-cli@latest build --platform android --profile production --non-interactive --wait
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
