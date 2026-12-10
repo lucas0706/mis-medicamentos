@@ -1,0 +1,63 @@
+name: Android Development APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-development-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build development APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build development APK with EAS
+        id: eas-build
+        shell: bash
+        run: |
+          npx eas-cli@latest build --platform android --profile development --non-interactive --wait --json > eas-build.json
+          BUILD_ID="$(node -e "const fs=require('fs'); const raw=fs.readFileSync('eas-build.json','utf8'); const parsed=JSON.parse(raw); const build=Array.isArray(parsed)?parsed[0]:parsed; if(!build?.id) process.exit(1); process.stdout.write(build.id);")"
+          echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Download APK from EAS
+        run: npx eas-cli@latest build:download --build-id "${{ steps.eas-build.outputs.build_id }}" --non-interactive
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Locate APK
+        id: apk
+        shell: bash
+        run: |
+          APK_PATH="$(find . -maxdepth 3 -type f -name '*.apk' -not -path './node_modules/*' -print -quit)"
+          if [ -z "$APK_PATH" ]; then
+            echo "No se encontró el APK descargado desde EAS." >&2
+            exit 1
+          fi
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "APK generado: $APK_PATH"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mis-medicamentos-development-apk
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
