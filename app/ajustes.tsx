@@ -514,6 +514,9 @@ export default function SettingsScreen() {
             >
               Crear copia de seguridad
             </Button>
+            <Text style={[styles.description, { color: palette.textSecondary }]}>
+              El tono personalizado no se incluye porque Android lo vincula al dispositivo. Si cambiás de teléfono, tendrás que seleccionarlo nuevamente.
+            </Text>
 
             <View style={styles.fieldDivider} />
 
