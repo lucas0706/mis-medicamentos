@@ -10,7 +10,10 @@ import {
   type ReminderPreferences,
 } from './reminderPreferences';
 import { syncMedicationRemindersAfterChange } from './reminderSync';
-import { cancelAllMedicationReminders } from './notificationService';
+import {
+  cancelAllMedicationReminders,
+  configureMedicationActions,
+} from './notificationService';
 
 const BACKUP_FORMAT = 'mis-medicamentos-backup';
 const BACKUP_VERSION = 1;
@@ -383,6 +386,13 @@ export async function restoreBackup(
   }
 
   const reminderWarnings: string[] = [];
+  try {
+    await configureMedicationActions();
+  } catch (error) {
+    reminderWarnings.push(
+      error instanceof Error ? error.message : 'No se pudieron actualizar las acciones de notificación.'
+    );
+  }
   try {
     const result = await syncMedicationRemindersAfterChange('restaurar una copia de seguridad');
     reminderWarnings.push(...result.errors, ...result.warnings);
