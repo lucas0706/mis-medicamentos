@@ -99,8 +99,6 @@ export default function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [soundError, setSoundError] = useState('');
   const [settingsError, setSettingsError] = useState('');
-  const [backupStatus, setBackupStatus] = useState('Todavía no hay copias registradas');
-  const [backupDate, setBackupDate] = useState<string | null>(null);
   const [demoBackupSelected, setDemoBackupSelected] = useState(false);
 
   useEffect(() => {
@@ -216,9 +214,10 @@ export default function SettingsScreen() {
         {
           text: 'Simular creación',
           onPress: () => {
-            const now = new Date();
-            setBackupDate(now.toLocaleString());
-            setBackupStatus('Copia de demostración creada correctamente');
+            Alert.alert(
+              'Maqueta de copia de seguridad',
+              'La copia de demostración se creó correctamente. Todavía no se generó ningún archivo real.'
+            );
           },
         },
       ]
@@ -251,8 +250,11 @@ export default function SettingsScreen() {
           text: 'Simular restauración',
           style: 'destructive',
           onPress: () => {
-            setBackupStatus('Restauración de demostración completada');
             setDemoBackupSelected(false);
+            Alert.alert(
+              'Maqueta de restauración',
+              'La restauración de demostración finalizó. No se modificaron datos reales.'
+            );
           },
         },
       ]
@@ -457,7 +459,7 @@ export default function SettingsScreen() {
               Crear copia de seguridad
             </Text>
             <Text style={[styles.description, { color: palette.textSecondary }]}>
-              Prepará un archivo para guardarlo donde quieras.
+              Se incluirán tus medicamentos, dosis, horarios, historial de tomas, tomas omitidas, stock y preferencias de la aplicación.
             </Text>
             <Button
               mode="contained"
@@ -526,21 +528,6 @@ export default function SettingsScreen() {
               </Button>
             ) : null}
 
-            <View style={styles.backupLast}>
-              <MaterialCommunityIcons
-                name="history"
-                size={20}
-                color={palette.textSecondary}
-              />
-              <View style={styles.backupInfoText}>
-                <Text style={[styles.fieldTitle, { color: palette.textPrimary }]}>
-                  Última copia
-                </Text>
-                <Text style={[styles.description, { color: palette.textSecondary }]}>
-                  {backupDate ?? backupStatus}
-                </Text>
-              </View>
-            </View>
             <HelperText type="info" visible>
               Maqueta funcional: las acciones son simuladas y todavía no crean ni restauran archivos reales.
             </HelperText>
@@ -636,12 +623,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 16,
     padding: 12,
-  },
-  backupLast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingTop: 4,
   },
   soundActions: {
     flexDirection: 'row',
