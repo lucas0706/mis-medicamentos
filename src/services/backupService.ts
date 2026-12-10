@@ -9,10 +9,8 @@ import {
   saveReminderPreferences,
   type ReminderPreferences,
 } from './reminderPreferences';
-import {
-  cancelAllMedicationReminders,
-  syncMedicationRemindersAfterChange,
-} from './reminderSync';
+import { syncMedicationRemindersAfterChange } from './reminderSync';
+import { cancelAllMedicationReminders } from './notificationService';
 
 const BACKUP_FORMAT = 'mis-medicamentos-backup';
 const BACKUP_VERSION = 1;
@@ -271,10 +269,8 @@ export async function selectBackupFile(): Promise<BackupSelection | null> {
   let file: File;
   try {
     const result = await File.pickFileAsync({ mimeTypes: '*/*' });
-    if (Array.isArray(result)) {
-      throw new Error('Seleccioná un solo archivo de respaldo.');
-    }
-    file = result;
+    if (result.canceled) return null;
+    file = result.result;
   } catch (error) {
     if (isPickerCancelled(error)) return null;
     throw error;
