@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { Directory, File } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import Storage from 'expo-sqlite/kv-store';
@@ -265,6 +266,10 @@ export async function createBackupFile(): Promise<string | null> {
   const fileName = 'mis-medicamentos-' + getFileTimestamp() + '.json';
   const file = directory.createFile(fileName, 'application/json');
   await file.write(JSON.stringify(payload, null, 2));
+  if (file.size > MAX_BACKUP_BYTES) {
+    file.delete();
+    throw new Error('La copia supera el tamaño máximo permitido de 15 MB.');
+  }
   return fileName;
 }
 
@@ -329,6 +334,7 @@ export async function restoreBackup(
   const previousReminderPreferences = await getReminderPreferences();
 
   await cancelAllMedicationReminders();
+  await Notifications.dismissAllNotificationsAsync();
 
   try {
     await withDatabaseTransaction(
