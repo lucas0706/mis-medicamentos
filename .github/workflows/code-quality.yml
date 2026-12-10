@@ -1,0 +1,54 @@
+name: Code Quality
+
+on:
+  push:
+    branches:
+      - fix/reminder-sync-delivered-and-serialization
+    paths:
+      - "**/*.ts"
+      - "**/*.tsx"
+      - "**/*.js"
+      - "**/*.jsx"
+      - "app.json"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "eslint.config.js"
+      - ".github/workflows/code-quality.yml"
+  pull_request:
+    branches:
+      - fix/reminder-sync-delivered-and-serialization
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: TypeScript, ESLint and Expo Doctor
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check TypeScript
+        run: npx tsc --noEmit
+
+      - name: Check ESLint
+        run: npm run lint
+
+      - name: Check Expo configuration and dependencies
+        run: npx expo-doctor@latest
