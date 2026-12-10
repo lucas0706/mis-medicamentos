@@ -102,7 +102,6 @@ export default function SettingsScreen() {
   const [backupStatus, setBackupStatus] = useState('Todavía no hay copias registradas');
   const [backupDate, setBackupDate] = useState<string | null>(null);
   const [demoBackupSelected, setDemoBackupSelected] = useState(false);
-  const [restoreConfirmation, setRestoreConfirmation] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -236,7 +235,6 @@ export default function SettingsScreen() {
           text: 'Usar archivo de prueba',
           onPress: () => {
             setDemoBackupSelected(true);
-            setRestoreConfirmation(false);
           },
         },
       ]
@@ -255,7 +253,6 @@ export default function SettingsScreen() {
           onPress: () => {
             setBackupStatus('Restauración de demostración completada');
             setDemoBackupSelected(false);
-            setRestoreConfirmation(false);
           },
         },
       ]
