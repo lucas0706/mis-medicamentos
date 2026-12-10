@@ -478,7 +478,7 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Text style={[styles.description, { color: palette.textSecondary }]}>
-              Guardá una copia de tus medicamentos, horarios, historial, stock y preferencias para poder recuperarlos más adelante.
+              Guardá una copia de tus medicamentos, horarios, historial, stock y preferencias de apariencia y recordatorios para poder recuperarlos más adelante.
             </Text>
 
             <View style={styles.backupInfo}>
@@ -503,7 +503,7 @@ export default function SettingsScreen() {
               Crear copia de seguridad
             </Text>
             <Text style={[styles.description, { color: palette.textSecondary }]}>
-              Se incluirán tus medicamentos, dosis, horarios, historial de tomas, tomas omitidas, stock y preferencias de la aplicación.
+              Se incluirán tus medicamentos, dosis, horarios, historial de tomas, tomas omitidas, stock y preferencias de apariencia y recordatorios.
             </Text>
             <Button
               mode="contained"
