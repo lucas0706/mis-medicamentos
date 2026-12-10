@@ -26,6 +26,12 @@ import {
 import { configureMedicationActions } from '@/src/services/notificationService';
 import { syncMedicationRemindersAfterChange } from '@/src/services/reminderSync';
 import {
+  createBackupFile,
+  restoreBackup,
+  selectBackupFile,
+  type BackupSelection,
+} from '@/src/services/backupService';
+import {
   DEFAULT_REMINDER_PREFERENCES,
   getReminderPreferences,
   saveReminderPreferences,
@@ -99,7 +105,9 @@ export default function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [soundError, setSoundError] = useState('');
   const [settingsError, setSettingsError] = useState('');
-  const [demoBackupSelected, setDemoBackupSelected] = useState(false);
+  const [backupSelection, setBackupSelection] = useState<BackupSelection | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -205,57 +213,93 @@ export default function SettingsScreen() {
     }
   }
 
-  function createBackupDemo(): void {
-    Alert.alert(
-      'Crear copia de seguridad',
-      'Esta es una maqueta: todavía no se generará un archivo real ni se copiarán datos.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Simular creación',
-          onPress: () => {
-            Alert.alert(
-              'Maqueta de copia de seguridad',
-              'La copia de demostración se creó correctamente. Todavía no se generó ningún archivo real.'
-            );
-          },
-        },
-      ]
-    );
+  async function createBackup(): Promise<void> {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    setBackupError('');
+    try {
+      const fileName = await createBackupFile();
+      if (fileName) {
+        Alert.alert(
+          'Copia creada',
+          'Se guardó ' + fileName + ' en la carpeta que seleccionaste.'
+        );
+      }
+    } catch (error) {
+      setBackupError(
+        error instanceof Error ? error.message : 'No se pudo crear la copia de seguridad.'
+      );
+    } finally {
+      setBackupBusy(false);
+    }
   }
 
-  function selectBackupDemo(): void {
-    Alert.alert(
-      'Seleccionar archivo',
-      'La selección de archivos todavía no está conectada. Podés cargar un respaldo de demostración para probar el flujo.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Usar archivo de prueba',
-          onPress: () => {
-            setDemoBackupSelected(true);
-          },
-        },
-      ]
-    );
+  async function chooseBackupFile(): Promise<void> {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    setBackupError('');
+    try {
+      const selection = await selectBackupFile();
+      if (selection) setBackupSelection(selection);
+    } catch (error) {
+      setBackupError(
+        error instanceof Error ? error.message : 'No se pudo leer el archivo seleccionado.'
+      );
+      setBackupSelection(null);
+    } finally {
+      setBackupBusy(false);
+    }
   }
 
-  function restoreBackupDemo(): void {
+  async function confirmBackupRestore(): Promise<void> {
+    if (!backupSelection || backupBusy) return;
+    const selected = backupSelection;
+    setBackupBusy(true);
+    setBackupError('');
+    try {
+      const result = await restoreBackup(selected);
+      try {
+        await setPreference(selected.payload.data.preferences.theme);
+      } catch {
+        // The preference was persisted by the backup service; this only refreshes the in-memory theme.
+      }
+      setReminderPreferences(selected.payload.data.preferences.reminders);
+      setBackupSelection(null);
+
+      const warnings = [
+        result.preferenceWarning,
+        ...result.reminderWarnings,
+      ].filter(Boolean);
+      const summary =
+        'Se restauraron ' + selected.preview.medicationCount + ' medicamentos, ' +
+        selected.preview.scheduleCount + ' horarios y ' +
+        selected.preview.doseLogCount + ' registros del historial.';
+
+      Alert.alert(
+        warnings.length > 0 ? 'Copia restaurada con advertencias' : 'Copia restaurada',
+        summary + (warnings.length > 0 ? '\n\n' + warnings.join('\n') : '') +
+          (warnings.length === 0 ? '\nLos recordatorios se reconstruyeron.' : '')
+      );
+    } catch (error) {
+      setBackupError(
+        error instanceof Error ? error.message : 'No se pudo restaurar la copia.'
+      );
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  function requestBackupRestore(): void {
+    if (!backupSelection) return;
     Alert.alert(
-      '¿Restaurar esta copia?',
-      'Esta simulación no modificará tus datos. En la versión real, la restauración reemplazará la información actual por la del respaldo seleccionado.',
+      '¿Reemplazar los datos actuales?',
+      'La restauración reemplazará los medicamentos, horarios, historial, stock y preferencias actuales por los del archivo seleccionado. Esta acción no se puede deshacer.',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
-          text: 'Simular restauración',
+          text: 'Restaurar',
           style: 'destructive',
-          onPress: () => {
-            setDemoBackupSelected(false);
-            Alert.alert(
-              'Maqueta de restauración',
-              'La restauración de demostración finalizó. No se modificaron datos reales.'
-            );
-          },
+          onPress: () => void confirmBackupRestore(),
         },
       ]
     );
@@ -464,8 +508,9 @@ export default function SettingsScreen() {
             <Button
               mode="contained"
               icon="download"
-              onPress={createBackupDemo}
-              disabled={saving}
+              onPress={() => void createBackup()}
+              loading={backupBusy}
+              disabled={saving || backupBusy}
             >
               Crear copia de seguridad
             </Button>
@@ -491,17 +536,16 @@ export default function SettingsScreen() {
               />
               <View style={styles.backupInfoText}>
                 <Text style={[styles.fieldTitle, { color: palette.textPrimary }]}>
-                  {demoBackupSelected
-                    ? 'respaldo_mis_medicamentos.json'
-                    : 'Ningún archivo seleccionado'}
+                  {backupSelection?.preview.fileName ?? 'Ningún archivo seleccionado'}
                 </Text>
                 <Text style={[styles.description, { color: palette.textSecondary }]}>
-                  {demoBackupSelected
-                    ? 'Archivo de prueba · formato JSON'
+                  {backupSelection
+                    ? new Date(backupSelection.preview.createdAt).toLocaleString() +
+                      ' · ' + backupSelection.preview.medicationCount + ' medicamentos'
                     : 'Elegí un archivo para continuar'}
                 </Text>
               </View>
-              {demoBackupSelected ? (
+              {backupSelection ? (
                 <MaterialCommunityIcons
                   name="check-circle"
                   size={22}
@@ -512,25 +556,32 @@ export default function SettingsScreen() {
             <Button
               mode="outlined"
               icon="folder-open-outline"
-              onPress={selectBackupDemo}
-              disabled={saving}
+              onPress={() => void chooseBackupFile()}
+              loading={backupBusy}
+              disabled={saving || backupBusy}
             >
-              {demoBackupSelected ? 'Cambiar archivo' : 'Seleccionar archivo'}
+              {backupSelection ? 'Cambiar archivo' : 'Seleccionar archivo'}
             </Button>
-            {demoBackupSelected ? (
-              <Button
-                mode="contained"
-                icon="backup-restore"
-                onPress={restoreBackupDemo}
-                disabled={saving}
-              >
-                Restaurar copia
-              </Button>
+            {backupSelection ? (
+              <>
+                <Text style={[styles.description, { color: palette.textSecondary }]}>
+                  Respaldo del {new Date(backupSelection.preview.createdAt).toLocaleString()}.
+                  {' '}Incluye {backupSelection.preview.scheduleCount} horarios y {backupSelection.preview.doseLogCount} registros de tomas.
+                </Text>
+                <Button
+                  mode="contained"
+                  icon="backup-restore"
+                  onPress={requestBackupRestore}
+                  loading={backupBusy}
+                  disabled={saving || backupBusy}
+                >
+                  Restaurar copia
+                </Button>
+              </>
             ) : null}
-
-            <HelperText type="info" visible>
-              Maqueta funcional: las acciones son simuladas y todavía no crean ni restauran archivos reales.
-            </HelperText>
+            {backupError ? (
+              <HelperText type="error" visible>{backupError}</HelperText>
+            ) : null}
           </Surface>
 
           {settingsError ? (
