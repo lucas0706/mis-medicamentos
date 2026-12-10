@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -98,6 +99,10 @@ export default function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [soundError, setSoundError] = useState('');
   const [settingsError, setSettingsError] = useState('');
+  const [backupStatus, setBackupStatus] = useState('Todavía no hay copias registradas');
+  const [backupDate, setBackupDate] = useState<string | null>(null);
+  const [demoBackupSelected, setDemoBackupSelected] = useState(false);
+  const [restoreConfirmation, setRestoreConfirmation] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -201,6 +206,60 @@ export default function SettingsScreen() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function createBackupDemo(): void {
+    Alert.alert(
+      'Crear copia de seguridad',
+      'Esta es una maqueta: todavía no se generará un archivo real ni se copiarán datos.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Simular creación',
+          onPress: () => {
+            const now = new Date();
+            setBackupDate(now.toLocaleString());
+            setBackupStatus('Copia de demostración creada correctamente');
+          },
+        },
+      ]
+    );
+  }
+
+  function selectBackupDemo(): void {
+    Alert.alert(
+      'Seleccionar archivo',
+      'La selección de archivos todavía no está conectada. Podés cargar un respaldo de demostración para probar el flujo.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Usar archivo de prueba',
+          onPress: () => {
+            setDemoBackupSelected(true);
+            setRestoreConfirmation(false);
+          },
+        },
+      ]
+    );
+  }
+
+  function restoreBackupDemo(): void {
+    Alert.alert(
+      '¿Restaurar esta copia?',
+      'Esta simulación no modificará tus datos. En la versión real, la restauración reemplazará la información actual por la del respaldo seleccionado.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Simular restauración',
+          style: 'destructive',
+          onPress: () => {
+            setBackupStatus('Restauración de demostración completada');
+            setDemoBackupSelected(false);
+            setRestoreConfirmation(false);
+          },
+        },
+      ]
+    );
   }
 
   return (
@@ -361,6 +420,135 @@ export default function SettingsScreen() {
             </Surface>
           ) : null}
 
+          <Surface
+            elevation={1}
+            style={[styles.card, { backgroundColor: palette.surfaceCard }]}
+          >
+            <View style={styles.sectionHeading}>
+              <MaterialCommunityIcons
+                name="cloud-upload-outline"
+                size={22}
+                color={palette.primary}
+              />
+              <Text style={[styles.sectionTitle, { color: palette.textPrimary }]}>
+                Copia de seguridad
+              </Text>
+            </View>
+            <Text style={[styles.description, { color: palette.textSecondary }]}>
+              Guardá una copia de tus medicamentos, horarios, historial, stock y preferencias para poder recuperarlos más adelante.
+            </Text>
+
+            <View style={styles.backupInfo}>
+              <MaterialCommunityIcons
+                name="shield-check-outline"
+                size={24}
+                color={palette.primary}
+              />
+              <View style={styles.backupInfoText}>
+                <Text style={[styles.fieldTitle, { color: palette.textPrimary }]}>
+                  Tus datos están en este dispositivo
+                </Text>
+                <Text style={[styles.description, { color: palette.textSecondary }]}>
+                  La copia se crea únicamente cuando vos lo decidís.
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.fieldDivider} />
+
+            <Text style={[styles.fieldTitle, { color: palette.textPrimary }]}>
+              Crear copia de seguridad
+            </Text>
+            <Text style={[styles.description, { color: palette.textSecondary }]}>
+              Prepará un archivo para guardarlo donde quieras.
+            </Text>
+            <Button
+              mode="contained"
+              icon="download"
+              onPress={createBackupDemo}
+              disabled={saving}
+            >
+              Crear copia de seguridad
+            </Button>
+
+            <View style={styles.fieldDivider} />
+
+            <Text style={[styles.fieldTitle, { color: palette.textPrimary }]}>
+              Restaurar copia de seguridad
+            </Text>
+            <Text style={[styles.description, { color: palette.textSecondary }]}>
+              Seleccioná un archivo de respaldo guardado anteriormente.
+            </Text>
+            <View
+              style={[
+                styles.backupFile,
+                { borderColor: palette.outlineVariant },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="file-document-outline"
+                size={24}
+                color={palette.textSecondary}
+              />
+              <View style={styles.backupInfoText}>
+                <Text style={[styles.fieldTitle, { color: palette.textPrimary }]}>
+                  {demoBackupSelected
+                    ? 'respaldo_mis_medicamentos.json'
+                    : 'Ningún archivo seleccionado'}
+                </Text>
+                <Text style={[styles.description, { color: palette.textSecondary }]}>
+                  {demoBackupSelected
+                    ? 'Archivo de prueba · formato JSON'
+                    : 'Elegí un archivo para continuar'}
+                </Text>
+              </View>
+              {demoBackupSelected ? (
+                <MaterialCommunityIcons
+                  name="check-circle"
+                  size={22}
+                  color={palette.primary}
+                />
+              ) : null}
+            </View>
+            <Button
+              mode="outlined"
+              icon="folder-open-outline"
+              onPress={selectBackupDemo}
+              disabled={saving}
+            >
+              {demoBackupSelected ? 'Cambiar archivo' : 'Seleccionar archivo'}
+            </Button>
+            {demoBackupSelected ? (
+              <Button
+                mode="contained"
+                icon="backup-restore"
+                onPress={restoreBackupDemo}
+                disabled={saving}
+              >
+                Restaurar copia
+              </Button>
+            ) : null}
+
+            <View style={styles.backupLast}>
+              <MaterialCommunityIcons
+                name="history"
+                size={20}
+                color={palette.textSecondary}
+              />
+              <View style={styles.backupInfoText}>
+                <Text style={[styles.fieldTitle, { color: palette.textPrimary }]}>
+                  Última copia
+                </Text>
+                <Text style={[styles.description, { color: palette.textSecondary }]}>
+                  {backupDate ?? backupStatus}
+                </Text>
+              </View>
+            </View>
+            <HelperText type="info" visible>
+              Maqueta funcional: las acciones son simuladas y todavía no crean ni restauran archivos reales.
+            </HelperText>
+          </Surface>
+
           {settingsError ? (
             <HelperText type="error" visible>{settingsError}</HelperText>
           ) : null}
@@ -431,6 +619,32 @@ const styles = StyleSheet.create({
   soundName: {
     fontFamily: fontFamilies.medium,
     fontSize: 14,
+  },
+  backupInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: '#88888812',
+  },
+  backupInfoText: {
+    flex: 1,
+    gap: 3,
+  },
+  backupFile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 12,
+  },
+  backupLast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 4,
   },
   soundActions: {
     flexDirection: 'row',
