@@ -333,10 +333,12 @@ export async function restoreBackup(
   const previousTheme = await Storage.getItem(THEME_PREFERENCE_KEY);
   const previousReminderPreferences = await getReminderPreferences();
 
-  await cancelAllMedicationReminders();
-  await Notifications.dismissAllNotificationsAsync();
-
   try {
+    // Keep notification cleanup inside the recovery boundary: if cancellation
+    // or dismissal fails partway through, rebuild reminders from the current DB.
+    await cancelAllMedicationReminders();
+    await Notifications.dismissAllNotificationsAsync();
+
     await withDatabaseTransaction(
       db,
       async (transaction) => {
@@ -366,7 +368,7 @@ export async function restoreBackup(
         'recuperar recordatorios después de una restauración fallida'
       );
     } catch {
-      // Preserve the original database error.
+      // Preserve the original restore error.
     }
     throw error;
   }
