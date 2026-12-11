@@ -1,0 +1,39 @@
+name: Publicar actualización OTA - Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: "Descripción de la actualización"
+        required: true
+        default: "Actualización de Mis Medicamentos"
+        type: string
+
+jobs:
+  publish:
+    name: Publicar OTA
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Publicar actualización en Production
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          UPDATE_MESSAGE: ${{ inputs.message }}
+        run: |
+          npx eas-cli update \
+            --channel production \
+            --environment production \
+            --message "$UPDATE_MESSAGE" \
+            --non-interactive
