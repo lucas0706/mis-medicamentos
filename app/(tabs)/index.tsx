@@ -554,7 +554,7 @@ export default function TodayScreen() {
           selectedDateKey === todayKey
             ? `Hoy, ${new Intl.DateTimeFormat('es', {
                 day: 'numeric',
-                month: 'short',
+                month: 'long',
               }).format(selectedDate)}`
             : new Intl.DateTimeFormat('es', {
                 weekday: 'short',
