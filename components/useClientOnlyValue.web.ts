@@ -7,7 +7,7 @@ function subscribeToNothing() {
 }
 
 export function useClientOnlyValue<S, C>(server: S, client: C): S | C {
-  return useSyncExternalStore(
+  return useSyncExternalStore<S | C>(
     subscribeToNothing,
     () => client,
     () => server
