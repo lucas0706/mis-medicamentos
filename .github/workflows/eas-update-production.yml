@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
+        with:
+          ref: fix/reminder-sync-delivered-and-serialization
 
       - name: Configurar Node.js
         uses: actions/setup-node@v4
@@ -32,8 +34,8 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           UPDATE_MESSAGE: ${{ inputs.message }}
         run: |
-          npx eas-cli update \
+          CI=1 npx eas-cli update \
+            --platform android \
             --channel production \
             --environment production \
-            --message "$UPDATE_MESSAGE" \
-            --non-interactive
+            --message "$UPDATE_MESSAGE"
