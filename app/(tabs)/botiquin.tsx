@@ -69,7 +69,8 @@ const FREQUENCY_LABELS: Record<MedicationFrequency, string> = {
   specific_days: 'Días específicos',
   weekly: 'Semanal',
   monthly: 'Mensual',
-  as_needed: 'A demanda (SOS)',
+  as_needed: 'Uso ocasional (registro anterior)',
+  once: 'Una sola vez',
 };
 
 const WEEKDAYS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
