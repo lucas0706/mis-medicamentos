@@ -55,6 +55,7 @@ import {
   type MedicationScheduleInput,
 } from '@/src/database/scheduleRepository';
 import { formatLocalDate, parseLocalDate } from '@/src/utils/localDate';
+import { createDoseLog, markDoseTaken } from '@/src/database/doseRepository';
 
 interface ScheduleDraft {
   key: number;
@@ -131,9 +132,9 @@ const FREQUENCY_OPTIONS: {
     description: 'Repetir en días elegidos de cada mes.',
   },
   {
-    value: 'as_needed',
-    label: 'A demanda (SOS)',
-    description: 'Registrar cada toma cuando sea necesaria.',
+    value: 'once',
+    label: 'Una sola vez',
+    description: 'Registrar ahora o programar una única toma.',
   },
 ];
 
@@ -179,7 +180,8 @@ const FREQUENCY_LABELS: Record<MedicationFrequency, string> = {
   specific_days: 'Días específicos',
   weekly: 'Semanal',
   monthly: 'Mensual',
-  as_needed: 'A demanda (SOS)',
+  as_needed: 'A demanda (registro anterior)',
+  once: 'Una sola vez',
 };
 
 function createEmptySchedule(key: number): ScheduleDraft {
@@ -469,6 +471,9 @@ export default function NewMedicationScreen() {
   const [frequency, setFrequency] =
     useState<MedicationFrequency>('daily');
   const [intervalHours, setIntervalHours] = useState('');
+  const [oneTimeAction, setOneTimeAction] = useState<'taken' | 'scheduled'>('taken');
+  const [oneTimeDate, setOneTimeDate] = useState(() => formatArgentineDate(new Date()));
+  const [oneTimeTime, setOneTimeTime] = useState(() => `${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`);
   const [schedules, setSchedules] = useState<ScheduleDraft[]>([
     createEmptySchedule(0),
   ]);
@@ -652,9 +657,10 @@ export default function NewMedicationScreen() {
     fields.push('startDate', 'endDate');
 
     if (frequency === 'interval') fields.push('intervalHours');
+    if (frequency === 'once') fields.push('oneTimeDate', 'oneTimeTime');
     if (frequency === 'as_needed') {
       fields.push('sosUnits');
-    } else {
+    } else if (frequency !== 'once') {
       for (const schedule of schedules) {
         const prefix = `schedule-${schedule.key}`;
         fields.push(`${prefix}-time`, `${prefix}-units`);
@@ -681,6 +687,8 @@ export default function NewMedicationScreen() {
       const start = parseArgentineDate(startDate);
       return !endDate.trim() || Boolean(end && start && end >= start);
     }
+    if (field === 'oneTimeDate') return Boolean(parseArgentineDate(oneTimeDate));
+    if (field === 'oneTimeTime') return Boolean(parseTime(oneTimeTime));
     if (field === 'intervalHours') {
       const interval = Number(intervalHours);
       return Number.isInteger(interval) && interval > 0;
@@ -878,6 +886,10 @@ export default function NewMedicationScreen() {
     }
 
     let parsedInterval: number | null = null;
+    if (frequency === 'once') {
+      if (!parseArgentineDate(oneTimeDate)) nextErrors.oneTimeDate = 'Ingresa una fecha válida.';
+      if (!parseTime(oneTimeTime)) nextErrors.oneTimeTime = 'Selecciona una hora válida.';
+    }
     if (frequency === 'interval') {
       const candidate = Number(intervalHours);
       if (!Number.isInteger(candidate) || candidate <= 0) {
@@ -909,7 +921,7 @@ export default function NewMedicationScreen() {
           enabled: false,
         });
       }
-    } else {
+    } else if (frequency !== 'once') {
       if (schedules.length === 0) {
         nextErrors.scheduleCount = 'Agrega al menos un horario.';
       }
@@ -1018,10 +1030,33 @@ export default function NewMedicationScreen() {
         );
 
         try {
+          const isOneTime = frequency === 'once';
           await replaceMedicationSchedules(
             newMedicationId,
-            validated.scheduleInputs
+            isOneTime
+              ? [{
+                  weekday: null,
+                  day_of_month: null,
+                  hour: 0,
+                  minute: 0,
+                  dose_amount: parsePositiveNumber(doseAmount),
+                  dose_unit: parsePositiveNumber(doseAmount) !== null ? doseUnit.trim() : null,
+                  units_per_dose: 1,
+                  enabled: false,
+                }]
+              : validated.scheduleInputs
           );
+          if (isOneTime) {
+            const parsedDate = parseArgentineDate(oneTimeDate)!;
+            const parsedTime = parseTime(oneTimeTime)!;
+            parsedDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+            const doseId = await createDoseLog(newMedicationId, oneTimeAction === 'taken' ? new Date() : parsedDate, {
+              dose_amount: parsePositiveNumber(doseAmount),
+              dose_unit: parsePositiveNumber(doseAmount) !== null ? doseUnit.trim() : null,
+              units_per_dose: 1,
+            });
+            if (oneTimeAction === 'taken') await markDoseTaken(doseId);
+          }
         } catch (scheduleError) {
           try {
             await deleteMedication(newMedicationId);
@@ -1074,7 +1109,7 @@ export default function NewMedicationScreen() {
         }
         if (
           field === 'scheduleCount' &&
-          (nextFrequency === 'as_needed' ||
+          (nextFrequency === 'as_needed' || nextFrequency === 'once' ||
             (nextFrequency !== 'interval' && schedules.length > 0))
         ) {
           delete next[field];
@@ -1462,6 +1497,29 @@ export default function NewMedicationScreen() {
             ))}
           </View>
 
+          {frequency === 'once' ? (
+            <View style={[styles.doseCard, stylesForTheme.doseCard]}>
+              <Text style={stylesForTheme.cardTitle}>Administración única</Text>
+              <Text style={stylesForTheme.helperText}>Esta pauta no se repite ni crea recordatorios recurrentes.</Text>
+              <View style={styles.frequencyOptions}>
+                <Pressable style={[styles.frequencyCard, { borderColor: oneTimeAction === 'taken' ? palette.primary : palette.outline, backgroundColor: oneTimeAction === 'taken' ? palette.primaryContainer : palette.surfaceCard }]} onPress={() => setOneTimeAction('taken')}>
+                  <Text style={[styles.frequencyLabel, { color: palette.textPrimary }]}>Registrar como tomada</Text>
+                  <Text style={[styles.frequencyDescription, { color: palette.textSecondary }]}>Guardar la toma con la fecha y hora actuales.</Text>
+                </Pressable>
+                <Pressable style={[styles.frequencyCard, { borderColor: oneTimeAction === 'scheduled' ? palette.primary : palette.outline, backgroundColor: oneTimeAction === 'scheduled' ? palette.primaryContainer : palette.surfaceCard }]} onPress={() => setOneTimeAction('scheduled')}>
+                  <Text style={[styles.frequencyLabel, { color: palette.textPrimary }]}>Programar para después</Text>
+                  <Text style={[styles.frequencyDescription, { color: palette.textSecondary }]}>Crear una única toma pendiente.</Text>
+                </Pressable>
+              </View>
+              {oneTimeAction === 'scheduled' ? (
+                <>
+                  <InputField {...getKeyboardProps('oneTimeDate')} label="Fecha (DD/MM/AAAA)" value={oneTimeDate} onChangeText={(value) => setOneTimeDate(formatArgentineDateInput(value))} fieldError={errors.oneTimeDate} keyboardType="number-pad" maxLength={10} />
+                  <TimeSelector value={oneTimeTime} onSelect={setOneTimeTime} error={errors.oneTimeTime} />
+                </>
+              ) : null}
+            </View>
+          ) : null}
+
           {frequency === 'interval' ? (
             <InputField
               {...getKeyboardProps('intervalHours')}
@@ -1501,7 +1559,7 @@ export default function NewMedicationScreen() {
                 keyboardType="decimal-pad"
               />
             </View>
-          ) : (
+          ) : frequency === 'once' ? null : (
             <View style={styles.scheduleSection}>
               {frequency === 'interval' ? (
                 <Text style={stylesForTheme.helperText}>
