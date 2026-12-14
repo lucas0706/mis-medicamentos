@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,10 +16,11 @@ import {
   Portal,
   Snackbar,
   Surface,
+  FAB,
   TextInput as PaperTextInput,
+  IconButton,
 } from 'react-native-paper';
 
-import { EmptyState } from '@/components/EmptyState';
 import { MedicationColorIndicator } from '@/components/MedicationColorIndicator';
 import { SectionHeader } from '@/components/SectionHeader';
 import { useAppTheme } from '@/components/AppThemeProvider';
@@ -41,12 +41,6 @@ import {
   getSchedulesForMedication,
   type MedicationSchedule,
 } from '@/src/database/scheduleRepository';
-import {
-  chooseMedicationSound,
-  getActiveMedicationSound,
-  restoreDefaultMedicationSound,
-  type MedicationSoundSelection,
-} from '@/src/services/medicationSound';
 
 const FORM_LABELS: Record<MedicationForm, string> = {
   tablet: 'Comprimido',
@@ -98,11 +92,7 @@ function formatScheduleSummary(
   if (medication.frequency_type === 'as_needed') {
     const template = schedules.find((schedule) => schedule.enabled === 0);
     return template
-      ? `${FREQUENCY_LABELS.as_needed} · ${formatQuantity(
-          template.dose_amount
-        )} ${template.dose_unit} · ${formatQuantity(
-          template.units_per_dose
-        )} unidades por toma`
+      ? `${FREQUENCY_LABELS.as_needed}${template.dose_amount !== null && template.dose_unit ? ` · ${formatQuantity(template.dose_amount)} ${template.dose_unit}` : ''} · ${formatQuantity(template.units_per_dose ?? 1)} unidades por toma`
       : FREQUENCY_LABELS.as_needed;
   }
 
@@ -171,11 +161,6 @@ export default function MedicineCabinetScreen() {
   >(null);
   const [deletionError, setDeletionError] = useState('');
   const [feedback, setFeedback] = useState('');
-  const [soundSelection, setSoundSelection] =
-    useState<MedicationSoundSelection | null>(null);
-  const [loadingSound, setLoadingSound] = useState(false);
-  const [savingSound, setSavingSound] = useState(false);
-  const [soundError, setSoundError] = useState('');
 
   const loadInventory = useCallback(async () => {
     const request = ++requestId.current;
@@ -216,75 +201,6 @@ export default function MedicineCabinetScreen() {
       };
     }, [loadInventory])
   );
-
-  useFocusEffect(
-    useCallback(() => {
-      if (Platform.OS !== 'android') return;
-
-      let active = true;
-      setLoadingSound(true);
-      setSoundError('');
-
-      void getActiveMedicationSound()
-        .then((selection) => {
-          if (active) setSoundSelection(selection);
-        })
-        .catch((error: unknown) => {
-          if (active) {
-            setSoundError(
-              error instanceof Error
-                ? error.message
-                : 'No se pudo cargar el sonido de los recordatorios.'
-            );
-          }
-        })
-        .finally(() => {
-          if (active) setLoadingSound(false);
-        });
-
-      return () => {
-        active = false;
-      };
-    }, [])
-  );
-
-  async function selectReminderSound(): Promise<void> {
-    if (savingSound) return;
-    setSavingSound(true);
-    setSoundError('');
-
-    try {
-      const selection = await chooseMedicationSound();
-      if (selection) setSoundSelection(selection);
-    } catch (error) {
-      setSoundError(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo guardar el sonido seleccionado.'
-      );
-    } finally {
-      setSavingSound(false);
-    }
-  }
-
-  async function resetReminderSound(): Promise<void> {
-    if (savingSound) return;
-    setSavingSound(true);
-    setSoundError('');
-
-    try {
-      const selection = await restoreDefaultMedicationSound();
-      setSoundSelection(selection);
-    } catch (error) {
-      setSoundError(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo restaurar el sonido predeterminado.'
-      );
-    } finally {
-      setSavingSound(false);
-    }
-  }
 
   function openNewMedication(): void {
     router.push('/medicamento/nuevo');
@@ -516,98 +432,20 @@ export default function MedicineCabinetScreen() {
       style={[styles.container, { backgroundColor: palette.background }]}
       edges={['top', 'left', 'right']}
     >
-      <SectionHeader title="Botiquín" />
+      <SectionHeader
+        title="Botiquín"
+        rightAccessory={
+          <IconButton
+            icon="cog-outline"
+            accessibilityLabel="Abrir ajustes"
+            onPress={() => router.push('/ajustes')}
+          />
+        }
+      />
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        <Button
-          mode="contained"
-          icon="plus"
-          onPress={openNewMedication}
-          style={styles.addButton}
-          contentStyle={styles.addButtonContent}
-        >
-          Agregar medicamento
-        </Button>
-
-        {Platform.OS === 'android' ? (
-          <Surface
-            elevation={1}
-            style={[
-              styles.soundCard,
-              { backgroundColor: palette.surfaceCard },
-            ]}
-          >
-            <View style={styles.soundHeader}>
-              <MaterialCommunityIcons
-                name="music-note"
-                size={24}
-                color={palette.primary}
-              />
-              <View style={styles.soundDetails}>
-                <Text
-                  style={[
-                    styles.soundTitle,
-                    { color: palette.textPrimary },
-                  ]}
-                >
-                  Sonido de recordatorios
-                </Text>
-                <Text
-                  style={[
-                    styles.soundName,
-                    { color: palette.textSecondary },
-                  ]}
-                >
-                  {loadingSound
-                    ? 'Cargando sonido...'
-                    : soundSelection?.name ?? 'No se pudo cargar el sonido'}
-                </Text>
-                {Number(Platform.Version) < 26 ? (
-                  <Text
-                    style={[
-                      styles.soundHint,
-                      { color: palette.textSecondary },
-                    ]}
-                  >
-                    En Android 7, las notificaciones usarán el sonido
-                    predeterminado; los tonos personalizados requieren Android
-                    8 o posterior.
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-            <View style={styles.soundActions}>
-              <Button
-                compact
-                mode="outlined"
-                icon="music-note-plus"
-                onPress={() => void selectReminderSound()}
-                loading={savingSound}
-                disabled={savingSound || loadingSound}
-              >
-                Elegir otro tono
-              </Button>
-              <Button
-                compact
-                mode="text"
-                icon="restore"
-                onPress={() => void resetReminderSound()}
-                loading={savingSound}
-                disabled={savingSound || loadingSound}
-              >
-                Usar predeterminado
-              </Button>
-            </View>
-            {soundError ? (
-              <HelperText type="error" visible>
-                {soundError}
-              </HelperText>
-            ) : null}
-          </Surface>
-        ) : null}
-
         {loading ? (
           <ActivityIndicator
             style={styles.loading}
@@ -628,12 +466,22 @@ export default function MedicineCabinetScreen() {
           </View>
         ) : medications.length === 0 ? (
           <View style={styles.emptyState}>
-            <EmptyState
-              icon="pill"
-              title="Todavía no agregaste medicamentos."
+            <FAB
+              icon="plus"
+              size="medium"
+              accessibilityLabel="Agregar primer medicamento"
+              color={palette.onPrimary}
+              style={[
+                styles.emptyAddButton,
+                { backgroundColor: palette.primary },
+              ]}
+              onPress={openNewMedication}
             />
+            <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>
+              Todavía no agregaste medicamentos
+            </Text>
             <Text style={[styles.emptyHint, { color: palette.textSecondary }]}>
-              Usa el botón para registrar tu primer medicamento.
+              Toca el botón + para registrar tu primer medicamento.
             </Text>
           </View>
         ) : (
@@ -689,7 +537,7 @@ export default function MedicineCabinetScreen() {
                           { color: palette.textSecondary },
                         ]}
                       >
-                        {medication.dosage}
+                        {medication.dosage || 'Dosis no especificada'}
                       </Text>
                     </View>
                   </View>
@@ -885,6 +733,20 @@ export default function MedicineCabinetScreen() {
           </View>
         )}
       </ScrollView>
+      {medications.length > 0 && !loading && !loadError ? (
+        <FAB
+          icon="plus"
+          label="Agregar medicamento"
+          accessibilityLabel="Agregar medicamento"
+          mode="elevated"
+          color={palette.onPrimary}
+          style={[
+            styles.addMedicationFab,
+            { backgroundColor: palette.primary },
+          ]}
+          onPress={openNewMedication}
+        />
+      ) : null}
       <Portal>
         <Dialog
           visible={deletionTarget !== null && !confirmDeleteHistory}
@@ -1090,52 +952,22 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
+    flexGrow: 1,
     paddingHorizontal: 20,
-    paddingBottom: 24,
+    paddingBottom: 96,
   },
-  addButton: {
-    marginBottom: 16,
-    borderRadius: 18,
+  addMedicationFab: {
+    position: 'absolute',
+    right: 16,
+    bottom: 16,
   },
-  addButtonContent: {
-    minHeight: 48,
-  },
-  soundCard: {
-    marginBottom: 16,
-    padding: 16,
-    borderRadius: 24,
-    gap: 12,
-  },
-  soundHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  soundDetails: {
-    flex: 1,
-  },
-  soundTitle: {
-    fontFamily: fontFamilies.semiBold,
-    fontSize: 15,
-    lineHeight: 21,
-  },
-  soundName: {
-    fontFamily: fontFamilies.regular,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  soundHint: {
-    marginTop: 4,
-    fontFamily: fontFamilies.regular,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  soundActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 4,
-  },
+
+
+
+
+
+
+
   loading: {
     marginTop: 32,
   },
@@ -1150,8 +982,20 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   emptyState: {
+    flex: 1,
+    minHeight: 360,
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 12,
-    marginTop: 8,
+    paddingHorizontal: 24,
+  },
+  emptyAddButton: {
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontFamily: fontFamilies.semiBold,
+    fontSize: 16,
+    textAlign: 'center',
   },
   emptyHint: {
     fontFamily: fontFamilies.regular,

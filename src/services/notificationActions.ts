@@ -4,7 +4,6 @@ import * as TaskManager from 'expo-task-manager';
 import { getDoseById, markDoseTaken } from '../database/doseRepository';
 import {
   cancelDoseReminder,
-  completeDoseReminder,
   snoozeDoseReminder,
 } from './reminderSync';
 import { MEDICATION_ACTIONS } from './notificationService';
@@ -13,6 +12,14 @@ const BACKGROUND_NOTIFICATION_TASK = 'medication-notification-actions';
 const MAX_PROCESSED_RESPONSES = 200;
 const processedResponses = new Set<string>();
 const inFlightResponses = new Map<string, Promise<void>>();
+const responseListeners = new Set<() => void>();
+
+export function addMedicationNotificationActionListener(
+  listener: () => void
+): () => void {
+  responseListeners.add(listener);
+  return () => responseListeners.delete(listener);
+}
 
 function getResponseKey(
   response: Notifications.NotificationResponse
@@ -57,7 +64,7 @@ async function processResponse(
     return;
   }
 
-  if (dose.status === 'skipped') {
+  if (dose.status !== 'pending') {
     await cancelDoseReminder(doseId);
     await Notifications.dismissNotificationAsync(
       response.notification.request.identifier
@@ -66,28 +73,17 @@ async function processResponse(
   }
 
   if (action === MEDICATION_ACTIONS.TAKEN) {
-    try {
-      await markDoseTaken(doseId);
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith('Stock insuficiente.')) {
-        await cancelDoseReminder(doseId);
-        await Notifications.dismissNotificationAsync(
-          response.notification.request.identifier
-        );
-      }
-      throw error;
-    }
-
-    await completeDoseReminder(
-      doseId,
-      response.notification.request.identifier
-    );
+    await markDoseTaken(doseId);
     return;
   }
 
+  const snoozeCount = data?.snoozeCount;
   await snoozeDoseReminder(
     doseId,
-    response.notification.request.identifier
+    response.notification.request.identifier,
+    typeof snoozeCount === 'number' && Number.isInteger(snoozeCount)
+      ? Math.max(0, snoozeCount)
+      : 0
   );
 }
 
@@ -101,7 +97,10 @@ export function processMedicationNotificationResponse(
   if (existing) return existing;
 
   const processing = processResponse(response)
-    .then(() => rememberResponse(key))
+    .then(() => {
+      rememberResponse(key);
+      responseListeners.forEach((listener) => listener());
+    })
     .finally(() => {
       inFlightResponses.delete(key);
     });
@@ -115,12 +114,12 @@ async function consumeResponse(
 ): Promise<void> {
   await processMedicationNotificationResponse(response);
 
-  const lastResponse = Notifications.getLastNotificationResponse();
+  const lastResponse = await Notifications.getLastNotificationResponseAsync();
   if (
     lastResponse &&
     getResponseKey(lastResponse) === getResponseKey(response)
   ) {
-    Notifications.clearLastNotificationResponse();
+    await Notifications.clearLastNotificationResponseAsync();
   }
 }
 
@@ -153,6 +152,33 @@ if (!TaskManager.isTaskDefined(BACKGROUND_NOTIFICATION_TASK)) {
   );
 }
 
+let taskRegistrationPromise: Promise<void> | null = null;
+
+function registerBackgroundNotificationTask(): Promise<void> {
+  if (Platform.OS === 'web') return Promise.resolve();
+  if (taskRegistrationPromise) return taskRegistrationPromise;
+
+  taskRegistrationPromise = (async () => {
+    const registered = await TaskManager.isTaskRegisteredAsync(
+      BACKGROUND_NOTIFICATION_TASK
+    );
+    if (!registered) {
+      await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
+    }
+  })().catch((error: unknown) => {
+    taskRegistrationPromise = null;
+    throw error;
+  });
+
+  return taskRegistrationPromise;
+}
+
+// Expo Router imports this module from the root layout. Register the task
+// immediately at module load so Android can start it without mounting React.
+void registerBackgroundNotificationTask().catch((error: unknown) => {
+  console.error('No se pudo registrar la tarea de acciones:', error);
+});
+
 let initializationPromise: Promise<void> | null = null;
 
 export function initializeNotificationActionHandling(): Promise<void> {
@@ -161,12 +187,7 @@ export function initializeNotificationActionHandling(): Promise<void> {
   initializationPromise = (async () => {
     if (Platform.OS === 'web') return;
 
-    const registered = await TaskManager.isTaskRegisteredAsync(
-      BACKGROUND_NOTIFICATION_TASK
-    );
-    if (!registered) {
-      await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
-    }
+    await registerBackgroundNotificationTask();
 
     Notifications.addNotificationResponseReceivedListener((response) => {
       void consumeResponse(response).catch((error: unknown) => {
@@ -174,7 +195,7 @@ export function initializeNotificationActionHandling(): Promise<void> {
       });
     });
 
-    const lastResponse = Notifications.getLastNotificationResponse();
+    const lastResponse = await Notifications.getLastNotificationResponseAsync();
     if (lastResponse) {
       await consumeResponse(lastResponse);
     }

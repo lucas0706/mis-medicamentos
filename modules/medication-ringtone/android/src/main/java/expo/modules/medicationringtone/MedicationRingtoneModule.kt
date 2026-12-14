@@ -13,7 +13,7 @@ import android.util.Log
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.Queues
+import expo.modules.kotlin.functions.Queues
 import java.security.MessageDigest
 
 private const val RINGTONE_PICKER_REQUEST_CODE = 62041
@@ -36,9 +36,9 @@ class MedicationRingtoneModule : Module() {
     AsyncFunction("openPicker") { currentUri: String?, promise: Promise ->
       val activity = appContext.currentActivity
       if (activity == null) {
-        promise.reject("E_NO_ACTIVITY", "No hay una actividad disponible para abrir el selector.")
+        promise.reject("E_NO_ACTIVITY", "No hay una actividad disponible para abrir el selector.", null)
       } else if (pickerPromise != null) {
-        promise.reject("E_PICKER_IN_PROGRESS", "El selector de tonos ya está abierto.")
+        promise.reject("E_PICKER_IN_PROGRESS", "El selector de tonos ya está abierto.", null)
       } else {
         val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
         val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {

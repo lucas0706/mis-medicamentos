@@ -106,7 +106,7 @@ export default function HistoryScreen() {
     () =>
       historyLogs.filter(
         (dose) =>
-          formatLocalDate(new Date(dose.taken_at)).slice(0, 7) === monthKey
+          formatLocalDate(new Date(dose.scheduled_at)).slice(0, 7) === monthKey
       ),
     [historyLogs, monthKey]
   );
@@ -114,7 +114,7 @@ export default function HistoryScreen() {
     () =>
       new Set(
         currentMonthLogs.map((dose) =>
-          formatLocalDate(new Date(dose.taken_at))
+          formatLocalDate(new Date(dose.scheduled_at))
         )
       ),
     [currentMonthLogs]
@@ -123,7 +123,7 @@ export default function HistoryScreen() {
     () =>
       currentMonthLogs.filter(
         (dose) =>
-          formatLocalDate(new Date(dose.taken_at)) === selectedDateKey
+          formatLocalDate(new Date(dose.scheduled_at)) === selectedDateKey
       ),
     [currentMonthLogs, selectedDateKey]
   );
@@ -348,8 +348,7 @@ export default function HistoryScreen() {
                         { color: palette.textSecondary },
                       ]}
                     >
-                      {formatTime(new Date(dose.taken_at))} ·{' '}
-                      {formatQuantity(dose.dose_amount)} {dose.dose_unit}
+                      {formatTime(new Date(dose.taken_at))}{dose.dose_amount !== null && dose.dose_unit ? ` · ${formatQuantity(dose.dose_amount)} ${dose.dose_unit}` : ''}
                     </Text>
                     {dose.dose_type ? (
                       <Text

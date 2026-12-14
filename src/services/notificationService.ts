@@ -5,8 +5,10 @@ import {
   AndroidImportance,
 } from 'expo-notifications';
 import { getActiveMedicationSound } from './medicationSound';
+import { getReminderPreferences } from './reminderPreferences';
 
 const CATEGORY_ID = 'medication_reminder';
+const CATEGORY_NO_SNOOZE_ID = 'medication_reminder_no_snooze';
 
 function supportsAndroidNotificationChannels(): boolean {
   return Platform.OS === 'android' && Number(Platform.Version) >= 26;
@@ -20,16 +22,24 @@ export const MEDICATION_ACTIONS = {
 export async function configureMedicationActions(): Promise<void> {
   if (Platform.OS === 'web') return;
 
+  const preferences = await getReminderPreferences();
   await Notifications.setNotificationCategoryAsync(CATEGORY_ID, [
     {
       identifier: MEDICATION_ACTIONS.TAKEN,
       buttonTitle: 'Tomada',
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
     },
     {
       identifier: MEDICATION_ACTIONS.SNOOZE,
-      buttonTitle: 'Posponer 15 min',
-      options: { opensAppToForeground: false },
+      buttonTitle: `Posponer ${preferences.snoozeMinutes} min`,
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  await Notifications.setNotificationCategoryAsync(CATEGORY_NO_SNOOZE_ID, [
+    {
+      identifier: MEDICATION_ACTIONS.TAKEN,
+      buttonTitle: 'Tomada',
+      options: { opensAppToForeground: true },
     },
   ]);
 }
@@ -142,6 +152,8 @@ export async function scheduleMedicationReminder(params: {
   medicationName: string;
   dosage: string;
   scheduledAt: Date;
+  snoozeCount?: number;
+  maxSnoozes?: number;
 }): Promise<string> {
   if (Platform.OS === 'web') {
     throw new Error('Los recordatorios locales no están disponibles en web.');
@@ -171,13 +183,21 @@ export async function scheduleMedicationReminder(params: {
       : {}),
   };
 
+  const snoozeCount = params.snoozeCount ?? 0;
+  const maxSnoozes = params.maxSnoozes ?? 3;
+  const categoryIdentifier =
+    maxSnoozes !== 0 && snoozeCount >= maxSnoozes
+      ? CATEGORY_NO_SNOOZE_ID
+      : CATEGORY_ID;
+
   return await Notifications.scheduleNotificationAsync({
     content: {
       title: `Hora de tomar ${params.medicationName}`,
       body: `Dosis: ${params.dosage}`,
       ...(useDefaultSound ? { sound: 'default' as const } : {}),
-      categoryIdentifier: CATEGORY_ID,
+      categoryIdentifier,
       data: {
+        snoozeCount,
         medicationId: params.medicationId,
         doseId: params.doseId,
         scheduledAt: params.scheduledAt.toISOString(),

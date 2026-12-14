@@ -117,9 +117,6 @@ function validateMedication(input: MedicationInput): void {
     throw new Error('El nombre del medicamento es obligatorio.');
   }
 
-  if (!input.dosage.trim()) {
-    throw new Error('La dosis es obligatoria.');
-  }
 
   if (input.color !== undefined && !isMedicationColor(input.color)) {
     throw new Error('El color del medicamento no es válido.');
@@ -185,7 +182,7 @@ function scheduleSignature(
     schedule.hour,
     schedule.minute,
     schedule.dose_amount,
-    schedule.dose_unit.trim(),
+    schedule.dose_unit?.trim() ?? '',
     schedule.units_per_dose,
     schedule.enabled === false || schedule.enabled === 0 ? 0 : 1,
   ].join('|');
