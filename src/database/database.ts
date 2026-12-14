@@ -597,7 +597,9 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         );
     `);
 
-    await migrateMedicationFrequencyCycleConstraint(db);\n\n    await migrateOptionalScheduleDoseFields(db);
+    await migrateMedicationFrequencyCycleConstraint(db);
+
+    await migrateOptionalScheduleDoseFields(db);
     await migrateDoseLogMedicationReference(db);
 
     await addColumnIfMissing(
