@@ -26,8 +26,8 @@ function dayAt(offset, hour) {
   return date.toISOString();
 }
 
-function dose(id, medicationId, scheduledAt) {
-  return { id, medication_id: medicationId, scheduled_at: scheduledAt };
+function dose(id, medicationId, scheduledAt, status = 'pending') {
+  return { id, medication_id: medicationId, scheduled_at: scheduledAt, status };
 }
 
 function medication(overrides = {}) {
@@ -41,96 +41,84 @@ function medication(overrides = {}) {
   };
 }
 
-test('hides disabled reminders for today and future dates', () => {
+test('keeps pending doses visible when reminders are disabled', () => {
   const doses = [
-    dose('disabled-today', 'disabled', dayAt(0, 12)),
-    dose('disabled-tomorrow', 'disabled', dayAt(1, 12)),
+    dose('disabled-today', 'disabled', dayAt(0, 7)),
+    dose('disabled-tomorrow', 'disabled', dayAt(1, 7)),
   ];
   const medications = new Map([
-    [
-      'disabled',
-      medication({ reminders_enabled: 0 }),
-    ],
-  ]);
-
-  assert.deepEqual(getVisibleScheduledDoses(doses, medications), []);
-});
-
-test('shows only enabled medication doses when statuses are mixed', () => {
-  const doses = [
-    dose('active-today', 'active', dayAt(0, 12)),
-    dose('suspended-today', 'suspended', dayAt(0, 13)),
-    dose('active-tomorrow', 'active', dayAt(1, 12)),
-    dose('suspended-tomorrow', 'suspended', dayAt(1, 13)),
-  ];
-  const medications = new Map([
-    [
-      'active',
-      medication(),
-    ],
-    [
-      'suspended',
-      medication({
-        reminders_enabled: 0,
-        reminder_suspension_reason: 'manual',
-      }),
-    ],
-  ]);
-
-  assert.deepEqual(
-    getVisibleScheduledDoses(doses, medications).map(({ id }) => id),
-    ['active-today', 'active-tomorrow']
-  );
-});
-
-test('reactivation exposes only doses scheduled at or after activation', () => {
-  const doses = [
-    dose('before-reactivation', 'medication', dayAt(0, 12)),
-    dose('at-reactivation', 'medication', dayAt(1, 12)),
-    dose('after-reactivation', 'medication', dayAt(1, 13)),
-  ];
-  const medications = new Map([
-    [
-      'medication',
-      medication({ reminders_enabled_since: dayAt(1, 12) }),
-    ],
-  ]);
-
-  assert.deepEqual(
-    getVisibleScheduledDoses(doses, medications).map(({ id }) => id),
-    ['after-reactivation']
-  );
-});
-
-test('does not treat SOS medications as scheduled reminder doses', () => {
-  const doses = [dose('sos', 'as-needed', dayAt(0, 12))];
-  const medications = new Map([
-    [
-      'as-needed',
-      medication({ frequency_type: 'as_needed' }),
-    ],
-  ]);
-
-  assert.deepEqual(getVisibleScheduledDoses(doses, medications), []);
-});
-
-test('keeps taken doses visible through manual, stock, and disabled states', () => {
-  const doses = [
-    { ...dose('taken-manual', 'manual', dayAt(0, 9)), status: 'taken' },
-    { ...dose('pending-manual', 'manual', dayAt(0, 12)), status: 'pending' },
-    { ...dose('taken-stock', 'stock', dayAt(0, 10)), status: 'taken' },
-    { ...dose('pending-stock', 'stock', dayAt(0, 13)), status: 'pending' },
-    { ...dose('taken-disabled', 'disabled', dayAt(0, 11)), status: 'taken' },
-    { ...dose('pending-disabled', 'disabled', dayAt(0, 14)), status: 'pending' },
-  ];
-  const medications = new Map([
-    ['manual', medication({ reminder_suspension_reason: 'manual' })],
-    ['stock', medication({ reminder_suspension_reason: 'stock' })],
     ['disabled', medication({ reminders_enabled: 0 })],
   ]);
 
   assert.deepEqual(
     getVisibleScheduledDoses(doses, medications).map(({ id }) => id),
-    ['taken-manual', 'taken-stock', 'taken-disabled']
+    ['disabled-today', 'disabled-tomorrow']
+  );
+});
+
+test('keeps pending doses visible during manual suspension and after reactivation', () => {
+  const doses = [
+    dose('before-reactivation', 'manual', dayAt(0, 7)),
+    dose('after-reactivation', 'active', dayAt(0, 20)),
+  ];
+  const medications = new Map([
+    [
+      'manual',
+      medication({
+        reminders_enabled: 0,
+        reminder_suspension_reason: 'manual',
+      }),
+    ],
+    [
+      'active',
+      medication({ reminders_enabled_since: dayAt(0, 12) }),
+    ],
+  ]);
+
+  assert.deepEqual(
+    getVisibleScheduledDoses(doses, medications).map(({ id }) => id),
+    ['before-reactivation', 'after-reactivation']
+  );
+});
+
+test('hides pending doses for inactive and stock-suspended medications', () => {
+  const doses = [
+    dose('inactive', 'inactive', dayAt(0, 8)),
+    dose('stock', 'stock', dayAt(0, 9)),
+  ];
+  const medications = new Map([
+    ['inactive', medication({ active: 0 })],
+    ['stock', medication({ reminder_suspension_reason: 'stock' })],
+  ]);
+
+  assert.deepEqual(getVisibleScheduledDoses(doses, medications), []);
+});
+
+test('does not treat SOS medications as scheduled reminder doses', () => {
+  const doses = [dose('sos', 'as-needed', dayAt(0, 12))];
+  const medications = new Map([
+    ['as-needed', medication({ frequency_type: 'as_needed' })],
+  ]);
+
+  assert.deepEqual(getVisibleScheduledDoses(doses, medications), []);
+});
+
+test('keeps taken and skipped doses visible through inactive, stock, manual and disabled states', () => {
+  const doses = [
+    dose('taken-manual', 'manual', dayAt(0, 9), 'taken'),
+    dose('skipped-stock', 'stock', dayAt(0, 10), 'skipped'),
+    dose('taken-disabled', 'disabled', dayAt(0, 11), 'taken'),
+    dose('taken-inactive', 'inactive', dayAt(0, 12), 'taken'),
+  ];
+  const medications = new Map([
+    ['manual', medication({ reminder_suspension_reason: 'manual' })],
+    ['stock', medication({ reminder_suspension_reason: 'stock' })],
+    ['disabled', medication({ reminders_enabled: 0 })],
+    ['inactive', medication({ active: 0 })],
+  ]);
+
+  assert.deepEqual(
+    getVisibleScheduledDoses(doses, medications).map(({ id }) => id),
+    ['taken-manual', 'skipped-stock', 'taken-disabled', 'taken-inactive']
   );
 });
