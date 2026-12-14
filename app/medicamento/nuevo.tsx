@@ -658,7 +658,7 @@ export default function NewMedicationScreen() {
     fields.push('startDate', 'endDate');
 
     if (frequency === 'interval') fields.push('intervalHours');
-    if (frequency === 'once') fields.push('oneTimeDate', 'oneTimeTime');
+    if (frequency === 'once') fields.push('oneTimeUnits', 'oneTimeDate', 'oneTimeTime');
     if (frequency === 'as_needed') {
       fields.push('sosUnits');
     } else if (frequency !== 'once') {
@@ -688,6 +688,7 @@ export default function NewMedicationScreen() {
       const start = parseArgentineDate(startDate);
       return !endDate.trim() || Boolean(end && start && end >= start);
     }
+    if (field === 'oneTimeUnits') return parsePositiveNumber(oneTimeUnitsPerDose) !== null;
     if (field === 'oneTimeDate') return Boolean(parseArgentineDate(oneTimeDate));
     if (field === 'oneTimeTime') return Boolean(parseTime(oneTimeTime));
     if (field === 'intervalHours') {
