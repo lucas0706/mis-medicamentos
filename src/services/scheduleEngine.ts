@@ -9,7 +9,6 @@ import {
   type MedicationFrequencyCycle,
   type StoredMedicationFrequency,
 } from '../database/medicationFrequency';
-import { isReminderEnabledAt } from '../utils/reminderVisibility';
 
 export interface MedicationScheduleCandidate {
   id: string;
@@ -45,8 +44,6 @@ interface MedicationRow extends MedicationScheduleCandidate {
   name: string;
   frequency_type: StoredMedicationFrequency;
   frequency_cycle: MedicationFrequencyCycle;
-  reminders_enabled: number;
-  reminders_enabled_since: string | null;
   reminder_suspension_reason: 'none' | 'manual' | 'stock';
 }
 
@@ -308,13 +305,11 @@ export async function generateDoseLogsForRange(
 
   const medications = await db.getAllAsync<MedicationRow>(
     `SELECT id, name, frequency_type, frequency_cycle, interval_hours,
-            start_date, end_date, active, reminders_enabled,
-            reminders_enabled_since, reminder_suspension_reason
+            start_date, end_date, active, reminder_suspension_reason
      FROM medications
      WHERE active = 1
        AND frequency_type != 'as_needed'
-       AND reminders_enabled = 1
-       AND reminder_suspension_reason = 'none'`
+       AND reminder_suspension_reason != 'stock'`
   );
   const updateExistingPending = options.updateExistingPending ?? true;
 
@@ -420,15 +415,6 @@ export async function generateDoseLogsForRange(
             );
 
             if (
-              !isReminderEnabledAt(
-                medication,
-                scheduledAt.toISOString()
-              )
-            ) {
-              continue;
-            }
-
-            if (
               await insertDose(
                 transaction,
                 medication.id,
@@ -476,15 +462,6 @@ export async function generateDoseLogsForRange(
             );
 
             if (
-              !isReminderEnabledAt(
-                medication,
-                scheduledAt.toISOString()
-              )
-            ) {
-              continue;
-            }
-
-            if (
               await insertDose(
                 transaction,
                 medication.id,
@@ -529,15 +506,6 @@ export async function generateDoseLogsForRange(
               schedule.hour,
               schedule.minute
             );
-
-            if (
-              !isReminderEnabledAt(
-                medication,
-                scheduledAt.toISOString()
-              )
-            ) {
-              continue;
-            }
 
             if (
               await insertDose(
@@ -602,16 +570,6 @@ export async function generateDoseLogsForRange(
 
         while (occurrence < finalEnd.getTime()) {
           const scheduledAt = new Date(occurrence);
-
-          if (
-            !isReminderEnabledAt(
-              medication,
-              scheduledAt.toISOString()
-            )
-          ) {
-            occurrence += intervalMilliseconds;
-            continue;
-          }
 
           if (
             await insertDose(
