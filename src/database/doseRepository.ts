@@ -481,12 +481,17 @@ export async function getDoseHistory(
   const db = await getDatabase();
 
   return await db.getAllAsync<DoseHistoryEntry>(
-    `SELECT * FROM dose_logs
-     WHERE status = 'taken'
-       AND taken_at IS NOT NULL
-       AND scheduled_at >= ?
-       AND scheduled_at < ?
-     ORDER BY scheduled_at ASC`,
+    `SELECT dose_logs.*,
+            COALESCE(medications.name, dose_logs.medication_name_snapshot)
+              AS medication_name_snapshot
+     FROM dose_logs
+     LEFT JOIN medications
+       ON medications.id = dose_logs.medication_id
+     WHERE dose_logs.status = 'taken'
+       AND dose_logs.taken_at IS NOT NULL
+       AND dose_logs.scheduled_at >= ?
+       AND dose_logs.scheduled_at < ?
+     ORDER BY dose_logs.scheduled_at ASC`,
     startDate.toISOString(),
     endDate.toISOString()
   );
