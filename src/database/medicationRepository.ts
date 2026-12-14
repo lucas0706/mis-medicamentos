@@ -257,7 +257,7 @@ export async function createMedication(
     trackStock,
     suspendOnEmptyStock,
     suspensionReason,
-    1,
+    input.frequency_type === 'once' ? 0 : 1,
     null,
     input.low_stock_threshold ?? 5,
     input.start_date ?? null,
