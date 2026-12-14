@@ -21,6 +21,15 @@ jobs:
         with:
           ref: feat/one-time-medication-and-remove-sos
 
+      - name: Free disk space for Android build
+        run: |
+          echo "Disk space before cleanup:"
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo rm -rf /usr/local/lib/android/sdk/system-images /usr/local/lib/android/sdk/emulator
+          echo "Disk space after cleanup:"
+          df -h
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
