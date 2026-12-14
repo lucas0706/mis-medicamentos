@@ -89,6 +89,8 @@ function formatScheduleSummary(
   medication: Medication,
   schedules: MedicationSchedule[]
 ): string {
+  if (medication.frequency_type === 'once') return 'Una sola vez · sin repetición';
+
   if (medication.frequency_type === 'as_needed') {
     const template = schedules.find((schedule) => schedule.enabled === 0);
     return template
