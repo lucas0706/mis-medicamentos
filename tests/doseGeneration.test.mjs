@@ -21,13 +21,14 @@ const { isMedicationEligibleForDoseGeneration } = await import(
 const medication = (overrides = {}) => ({
   frequency_type: 'daily',
   active: 1,
+  reminders_enabled: 1,
   reminder_suspension_reason: 'none',
   ...overrides,
 });
 
 test('generates scheduled doses when reminders are disabled', () => {
   assert.equal(
-    isMedicationEligibleForDoseGeneration(medication()),
+    isMedicationEligibleForDoseGeneration(medication({ reminders_enabled: 0 })),
     true
   );
 });
