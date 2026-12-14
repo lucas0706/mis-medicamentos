@@ -20,6 +20,7 @@ const { isMedicationEligibleForDoseGeneration } = await import(
 
 const medication = (overrides = {}) => ({
   frequency_type: 'daily',
+  frequency_cycle: 'none',
   active: 1,
   reminders_enabled: 1,
   reminder_suspension_reason: 'none',
@@ -54,6 +55,15 @@ test('does not generate scheduled doses during stock suspension', () => {
 test('does not generate scheduled doses for inactive medications', () => {
   assert.equal(
     isMedicationEligibleForDoseGeneration(medication({ active: 0 })),
+    false
+  );
+});
+
+test('does not generate scheduled doses for one-time medications', () => {
+  assert.equal(
+    isMedicationEligibleForDoseGeneration(
+      medication({ frequency_cycle: 'once' })
+    ),
     false
   );
 });
