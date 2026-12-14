@@ -488,13 +488,13 @@ export default function TodayScreen() {
     medication: AsNeededMedication
   ): Promise<void> {
     if (selectedDateKey !== todayKey) {
-      setFeedback('Las tomas SOS se registran en la fecha actual.');
+      setFeedback('Las tomas de uso ocasional se registran en la fecha actual.');
       return;
     }
 
     const template = medication.doseTemplate;
     if (!template) {
-      setFeedback('Este medicamento SOS no tiene una dosis configurada.');
+      setFeedback('Este medicamento de uso ocasional no tiene una dosis configurada.');
       return;
     }
 
@@ -507,15 +507,15 @@ export default function TodayScreen() {
       });
       const dose = await getDoseById(doseId);
       if (!dose) {
-        throw new Error('La toma SOS se guardó, pero no pudo recuperarse.');
+        throw new Error('La toma se guardó, pero no pudo recuperarse.');
       }
       updateDoseLog(dose);
-      setFeedback('Toma SOS registrada.');
+      setFeedback('Toma ocasional registrada.');
     } catch (error) {
       setFeedback(
         error instanceof Error
           ? error.message
-          : 'No se pudo registrar la toma SOS.'
+          : 'No se pudo registrar la toma ocasional.'
       );
     }
 
@@ -958,7 +958,7 @@ export default function TodayScreen() {
                               { color: palette.textSecondary },
                             ]}
                           >
-                            Dosis SOS: {item.doseTemplate.dose_amount !== null && item.doseTemplate.dose_unit
+                            Dosis habitual: {item.doseTemplate.dose_amount !== null && item.doseTemplate.dose_unit
                               ? `${formatQuantity(item.doseTemplate.dose_amount)} ${item.doseTemplate.dose_unit} · `
                               : ''}{formatQuantity(item.doseTemplate.units_per_dose ?? 1)} unidades por toma
                           </Text>
@@ -974,8 +974,8 @@ export default function TodayScreen() {
                                 new Date(latestLog.taken_at)
                               )}`
                             : item.doseTemplate
-                              ? 'Sin tomas SOS registradas este día.'
-                              : 'Falta configurar la dosis SOS.'}
+                              ? 'Sin tomas ocasionales registradas este día.'
+                              : 'Falta configurar la dosis de uso ocasional.'}
                         </Text>
                       </View>
                     </View>
@@ -1000,7 +1000,7 @@ export default function TodayScreen() {
                           { color: palette.textSecondary },
                         ]}
                       >
-                        Las tomas SOS se registran en la fecha actual.
+                        Las tomas ocasionales se registran en la fecha actual.
                       </Text>
                     ) : null}
                   </Surface>
