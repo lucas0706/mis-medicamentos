@@ -9,6 +9,7 @@ import {
   type MedicationFrequencyCycle,
   type StoredMedicationFrequency,
 } from '../database/medicationFrequency';
+import { isMedicationEligibleForDoseGeneration } from '../utils/doseGeneration';
 
 export interface MedicationScheduleCandidate {
   id: string;
@@ -311,6 +312,7 @@ export async function generateDoseLogsForRange(
        AND frequency_type != 'as_needed'
        AND reminder_suspension_reason != 'stock'`
   );
+  const eligibleMedications = medications.filter(isMedicationEligibleForDoseGeneration);
   const updateExistingPending = options.updateExistingPending ?? true;
 
   const schedulesByMedication = new Map<string, ScheduleRow[]>();
@@ -329,7 +331,7 @@ export async function generateDoseLogsForRange(
   }
 
   await withDatabaseTransaction(db, async (transaction) => {
-    for (const medication of medications) {
+    for (const medication of eligibleMedications) {
       const frequency = fromStoredFrequency(
         medication.frequency_type,
         medication.frequency_cycle
