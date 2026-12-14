@@ -41,12 +41,14 @@ export function getVisibleScheduledDoses<T extends ScheduledDose>(
       : undefined;
     if (!medication || medication.frequency_type === 'as_needed') return false;
 
+    // Las tomas ya registradas forman parte del historial y deben seguir visibles.
     if (dose.status === 'taken' || dose.status === 'skipped') return true;
 
+    // La visibilidad de una toma pendiente no depende de que la alarma esté activa.
+    // Se conserva la exclusión de medicamentos inactivos y sin stock.
     return (
       medication.active === 1 &&
-      medication.reminder_suspension_reason === 'none' &&
-      isReminderEnabledAt(medication, dose.scheduled_at)
+      medication.reminder_suspension_reason !== 'stock'
     );
   });
 }
