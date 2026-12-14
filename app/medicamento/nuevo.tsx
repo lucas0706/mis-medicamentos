@@ -1538,7 +1538,7 @@ export default function NewMedicationScreen() {
           {frequency === 'as_needed' ? (
             <View style={[styles.doseCard, stylesForTheme.doseCard]}>
               <Text style={stylesForTheme.cardTitle}>
-                Dosis SOS (sin horario programado)
+                Dosis de uso ocasional (registro anterior)
               </Text>
               <Text style={stylesForTheme.helperText}>
                 Cantidad farmacológica y unidades de inventario que se
