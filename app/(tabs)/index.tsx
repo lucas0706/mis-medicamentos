@@ -885,7 +885,7 @@ export default function TodayScreen() {
             <Text
               style={[styles.sectionTitle, { color: palette.textSecondary }]}
             >
-              A demanda (SOS)
+              Medicamentos de uso ocasional
             </Text>
             <View style={styles.groups}>
               {activeAsNeeded.map((item) => {
