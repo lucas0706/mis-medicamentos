@@ -1,6 +1,7 @@
 export interface DoseGenerationEligibilityMedication {
   frequency_type: string;
   active: number;
+  reminders_enabled?: number;
   reminder_suspension_reason: 'none' | 'manual' | 'stock';
 }
 
