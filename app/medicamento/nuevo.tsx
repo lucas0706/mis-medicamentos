@@ -474,6 +474,7 @@ export default function NewMedicationScreen() {
   const [oneTimeAction, setOneTimeAction] = useState<'taken' | 'scheduled'>('taken');
   const [oneTimeDate, setOneTimeDate] = useState(() => formatArgentineDate(new Date()));
   const [oneTimeTime, setOneTimeTime] = useState(() => `${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`);
+  const [oneTimeUnitsPerDose, setOneTimeUnitsPerDose] = useState('1');
   const [schedules, setSchedules] = useState<ScheduleDraft[]>([
     createEmptySchedule(0),
   ]);
@@ -887,6 +888,7 @@ export default function NewMedicationScreen() {
 
     let parsedInterval: number | null = null;
     if (frequency === 'once') {
+      if (parsePositiveNumber(oneTimeUnitsPerDose) === null) nextErrors.oneTimeUnits = 'Debe ser mayor que cero.';
       if (!parseArgentineDate(oneTimeDate)) nextErrors.oneTimeDate = 'Ingresa una fecha válida.';
       if (!parseTime(oneTimeTime)) nextErrors.oneTimeTime = 'Selecciona una hora válida.';
     }
@@ -1041,7 +1043,7 @@ export default function NewMedicationScreen() {
                   minute: 0,
                   dose_amount: parsePositiveNumber(doseAmount),
                   dose_unit: parsePositiveNumber(doseAmount) !== null ? doseUnit.trim() : null,
-                  units_per_dose: 1,
+                  units_per_dose: parsePositiveNumber(oneTimeUnitsPerDose) ?? 1,
                   enabled: false,
                 }]
               : validated.scheduleInputs
@@ -1053,7 +1055,7 @@ export default function NewMedicationScreen() {
             const doseId = await createDoseLog(newMedicationId, oneTimeAction === 'taken' ? new Date() : parsedDate, {
               dose_amount: parsePositiveNumber(doseAmount),
               dose_unit: parsePositiveNumber(doseAmount) !== null ? doseUnit.trim() : null,
-              units_per_dose: 1,
+              units_per_dose: parsePositiveNumber(oneTimeUnitsPerDose) ?? 1,
             });
             if (oneTimeAction === 'taken') await markDoseTaken(doseId);
           }
@@ -1501,6 +1503,7 @@ export default function NewMedicationScreen() {
             <View style={[styles.doseCard, stylesForTheme.doseCard]}>
               <Text style={stylesForTheme.cardTitle}>Administración única</Text>
               <Text style={stylesForTheme.helperText}>Esta pauta no se repite ni crea recordatorios recurrentes.</Text>
+              <InputField {...getKeyboardProps('oneTimeUnits')} label={isLiquidForm(form) ? 'Frascos de inventario por toma' : 'Unidades de inventario por toma'} value={oneTimeUnitsPerDose} onChangeText={setOneTimeUnitsPerDose} fieldError={errors.oneTimeUnits} keyboardType="decimal-pad" />
               <View style={styles.frequencyOptions}>
                 <Pressable style={[styles.frequencyCard, { borderColor: oneTimeAction === 'taken' ? palette.primary : palette.outline, backgroundColor: oneTimeAction === 'taken' ? palette.primaryContainer : palette.surfaceCard }]} onPress={() => setOneTimeAction('taken')}>
                   <Text style={[styles.frequencyLabel, { color: palette.textPrimary }]}>Registrar como tomada</Text>
