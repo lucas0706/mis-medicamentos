@@ -58,6 +58,83 @@ async function addColumnIfMissing(
   }
 }
 
+async function migrateMedicationFrequencyCycleConstraint(
+  db: SQLite.SQLiteDatabase
+): Promise<void> {
+  const table = await db.getFirstAsync<{ sql: string | null }>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'medications'"
+  );
+
+  // Las instalaciones nuevas ya incluyen 'once' en la restricción.
+  if (table?.sql?.includes("'once'")) return;
+
+  await db.execAsync('PRAGMA foreign_keys = OFF');
+  try {
+    await withDatabaseTransaction(db, async (transaction) => {
+      await transaction.execAsync(`
+        CREATE TABLE medications_rebuild (
+          id TEXT PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          dosage TEXT NOT NULL,
+          form TEXT NOT NULL DEFAULT 'tablet',
+          color TEXT NOT NULL DEFAULT 'white',
+          secondary_color TEXT,
+          notes TEXT,
+          stock_quantity REAL NOT NULL DEFAULT 0,
+          track_stock INTEGER NOT NULL DEFAULT 1,
+          suspend_reminders_on_empty_stock INTEGER NOT NULL DEFAULT 0
+            CHECK (suspend_reminders_on_empty_stock IN (0, 1)),
+          reminder_suspension_reason TEXT NOT NULL DEFAULT 'none'
+            CHECK (reminder_suspension_reason IN ('none', 'manual', 'stock')),
+          reminders_enabled INTEGER NOT NULL DEFAULT 1
+            CHECK (reminders_enabled IN (0, 1)),
+          reminders_enabled_since TEXT,
+          low_stock_threshold REAL NOT NULL DEFAULT 5,
+          start_date TEXT,
+          end_date TEXT,
+          frequency_type TEXT NOT NULL DEFAULT 'daily'
+            CHECK (frequency_type IN ('daily','interval','specific_days','as_needed')),
+          frequency_cycle TEXT NOT NULL DEFAULT 'none'
+            CHECK (frequency_cycle IN ('none', 'weekly', 'monthly', 'once')),
+          interval_hours INTEGER,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        INSERT INTO medications_rebuild (
+          id, name, dosage, form, color, secondary_color, notes,
+          stock_quantity, track_stock, suspend_reminders_on_empty_stock,
+          reminder_suspension_reason, reminders_enabled, reminders_enabled_since,
+          low_stock_threshold, start_date, end_date, frequency_type,
+          frequency_cycle, interval_hours, active, created_at, updated_at
+        )
+        SELECT
+          id, name, dosage, form, color, secondary_color, notes,
+          stock_quantity, track_stock, suspend_reminders_on_empty_stock,
+          reminder_suspension_reason, reminders_enabled, reminders_enabled_since,
+          low_stock_threshold, start_date, end_date, frequency_type,
+          frequency_cycle, interval_hours, active, created_at, updated_at
+        FROM medications;
+
+        DROP TABLE medications;
+        ALTER TABLE medications_rebuild RENAME TO medications;
+      `);
+
+      const violations = await transaction.getAllAsync<{ table: string }>(
+        'PRAGMA foreign_key_check'
+      );
+      if (violations.length > 0) {
+        throw new Error(
+          `La migración de frecuencias encontró ${violations.length} referencias foráneas inválidas.`
+        );
+      }
+    });
+  } finally {
+    await db.execAsync('PRAGMA foreign_keys = ON');
+  }
+}
+
 async function migrateDoseLogMedicationReference(
   db: SQLite.SQLiteDatabase
 ): Promise<void> {
@@ -520,7 +597,7 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         );
     `);
 
-    await migrateOptionalScheduleDoseFields(db);
+    await migrateMedicationFrequencyCycleConstraint(db);\n\n    await migrateOptionalScheduleDoseFields(db);
     await migrateDoseLogMedicationReference(db);
 
     await addColumnIfMissing(
