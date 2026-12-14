@@ -94,6 +94,18 @@ test('hides pending doses for inactive and stock-suspended medications', () => {
   assert.deepEqual(getVisibleScheduledDoses(doses, medications), []);
 });
 
+test('keeps a pending one-time dose visible on its scheduled date', () => {
+  const doses = [dose('once-pending', 'once', dayAt(1, 9))];
+  const medications = new Map([
+    ['once', medication({ frequency_type: 'once' })],
+  ]);
+
+  assert.deepEqual(
+    getVisibleScheduledDoses(doses, medications).map(({ id }) => id),
+    ['once-pending']
+  );
+});
+
 test('does not treat SOS medications as scheduled reminder doses', () => {
   const doses = [dose('sos', 'as-needed', dayAt(0, 12))];
   const medications = new Map([
