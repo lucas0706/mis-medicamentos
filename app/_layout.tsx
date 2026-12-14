@@ -14,6 +14,7 @@ import '../src/services/notificationActions';
 import { AppThemeProvider, useAppTheme } from '@/components/AppThemeProvider';
 import { ExactAlarmPermissionProvider } from '@/components/ExactAlarmPermission';
 import { SystemBars } from '@/components/SystemBars';
+import { UpdatesManager } from '@/components/UpdatesManager';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -38,7 +39,7 @@ export default function RootLayout() {
   });
   const [themeReady, setThemeReady] = useState(false);
 
-  // Expo Router uses Error Boundaries to catch errors in the navigation tree.
+  // Expo Router uses Error Boundaries to catch any errors thrown by the Layout component.
   useEffect(() => {
     if (fontError) throw fontError;
   }, [fontError]);
@@ -87,6 +88,7 @@ function RootLayoutNav() {
             options={{ headerShown: false, presentation: 'modal' }}
           />
         </Stack>
+        <UpdatesManager />
       </ExactAlarmPermissionProvider>
     </>
   );
