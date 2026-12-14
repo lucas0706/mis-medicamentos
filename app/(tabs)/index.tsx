@@ -268,7 +268,8 @@ export default function TodayScreen() {
     medications.some(
       (medication) =>
         medication.active === 1 &&
-        medication.frequency_type !== 'as_needed'
+        medication.frequency_type !== 'as_needed' &&
+        medication.frequency_type !== 'once'
     ) &&
     medications
       .filter(
