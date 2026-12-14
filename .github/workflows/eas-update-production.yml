@@ -18,7 +18,7 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
         with:
-          ref: fix/reminder-sync-delivered-and-serialization
+          ref: feat/one-time-medication-and-remove-sos
 
       - name: Configurar Node.js
         uses: actions/setup-node@v4
