@@ -898,9 +898,36 @@ export default function NewMedicationScreen() {
 
     let parsedInterval: number | null = null;
     if (frequency === 'once') {
-      if (parsePositiveNumber(oneTimeUnitsPerDose) === null) nextErrors.oneTimeUnits = 'Debe ser mayor que cero.';
-      if (!parseArgentineDate(oneTimeDate)) nextErrors.oneTimeDate = 'Ingresa una fecha válida.';
-      if (!parseTime(oneTimeTime)) nextErrors.oneTimeTime = 'Selecciona una hora válida.';
+      if (parsePositiveNumber(oneTimeUnitsPerDose) === null) {
+        nextErrors.oneTimeUnits = 'Debe ser mayor que cero.';
+      }
+      const parsedOneTimeDate = parseArgentineDate(oneTimeDate);
+      const parsedOneTimeTime = parseTime(oneTimeTime);
+      if (!parsedOneTimeDate) {
+        nextErrors.oneTimeDate = 'Ingresa una fecha válida.';
+      }
+      if (!parsedOneTimeTime) {
+        nextErrors.oneTimeTime = 'Selecciona una hora válida.';
+      }
+      if (parsedOneTimeDate && parsedOneTimeTime) {
+        parsedOneTimeDate.setHours(
+          parsedOneTimeTime.hour,
+          parsedOneTimeTime.minute,
+          0,
+          0
+        );
+        const now = new Date();
+        if (oneTimeAction === 'taken' && parsedOneTimeDate > now) {
+          nextErrors.oneTimeTime =
+            'La fecha y hora de una toma registrada no pueden estar en el futuro.';
+        } else if (
+          oneTimeAction === 'scheduled' &&
+          parsedOneTimeDate <= now
+        ) {
+          nextErrors.oneTimeTime =
+            'Para programar, elige una fecha y hora futuras.';
+        }
+      }
     }
     if (frequency === 'interval') {
       const candidate = Number(intervalHours);
@@ -1073,12 +1100,14 @@ export default function NewMedicationScreen() {
             const parsedDate = parseArgentineDate(oneTimeDate)!;
             const parsedTime = parseTime(oneTimeTime)!;
             parsedDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
-            const doseId = await createDoseLog(newMedicationId, oneTimeAction === 'taken' ? new Date() : parsedDate, {
+            const doseId = await createDoseLog(newMedicationId, parsedDate, {
               dose_amount: parsePositiveNumber(doseAmount),
               dose_unit: parsePositiveNumber(doseAmount) !== null ? doseUnit.trim() : null,
               units_per_dose: parsePositiveNumber(oneTimeUnitsPerDose) ?? 1,
             });
-            if (oneTimeAction === 'taken') await markDoseTaken(doseId);
+            if (oneTimeAction === 'taken') {
+              await markDoseTaken(doseId, undefined, parsedDate);
+            }
           }
         } catch (scheduleError) {
           try {
@@ -1528,19 +1557,15 @@ export default function NewMedicationScreen() {
               <View style={styles.frequencyOptions}>
                 <Pressable style={[styles.frequencyCard, { borderColor: oneTimeAction === 'taken' ? palette.primary : palette.outline, backgroundColor: oneTimeAction === 'taken' ? palette.primaryContainer : palette.surfaceCard }]} onPress={() => setOneTimeAction('taken')}>
                   <Text style={[styles.frequencyLabel, { color: palette.textPrimary }]}>Registrar como tomada</Text>
-                  <Text style={[styles.frequencyDescription, { color: palette.textSecondary }]}>Guardar la toma con la fecha y hora actuales.</Text>
+                  <Text style={[styles.frequencyDescription, { color: palette.textSecondary }]}>Indica cuándo la tomaste, aunque haya sido antes.</Text>
                 </Pressable>
                 <Pressable style={[styles.frequencyCard, { borderColor: oneTimeAction === 'scheduled' ? palette.primary : palette.outline, backgroundColor: oneTimeAction === 'scheduled' ? palette.primaryContainer : palette.surfaceCard }]} onPress={() => setOneTimeAction('scheduled')}>
                   <Text style={[styles.frequencyLabel, { color: palette.textPrimary }]}>Programar para después</Text>
-                  <Text style={[styles.frequencyDescription, { color: palette.textSecondary }]}>Crear una única toma pendiente.</Text>
+                  <Text style={[styles.frequencyDescription, { color: palette.textSecondary }]}>Crear una única toma pendiente para el futuro.</Text>
                 </Pressable>
               </View>
-              {oneTimeAction === 'scheduled' ? (
-                <>
-                  <InputField {...getKeyboardProps('oneTimeDate')} label="Fecha (DD/MM/AAAA)" value={oneTimeDate} onChangeText={(value) => setOneTimeDate(formatArgentineDateInput(value))} fieldError={errors.oneTimeDate} keyboardType="number-pad" maxLength={10} />
-                  <TimeSelector value={oneTimeTime} onSelect={setOneTimeTime} error={errors.oneTimeTime} />
-                </>
-              ) : null}
+              <InputField {...getKeyboardProps('oneTimeDate')} label="Fecha (DD/MM/AAAA)" value={oneTimeDate} onChangeText={(value) => setOneTimeDate(formatArgentineDateInput(value))} fieldError={errors.oneTimeDate} keyboardType="number-pad" maxLength={10} />
+              <TimeSelector value={oneTimeTime} onSelect={setOneTimeTime} error={errors.oneTimeTime} />
             </View>
           ) : null}
 
