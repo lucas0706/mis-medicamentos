@@ -558,7 +558,16 @@ export default function NewMedicationScreen() {
             unitsPerDose: String(schedule.units_per_dose ?? 1),
           }));
 
-        if (medication.frequency_type === 'as_needed') {
+        if (medication.frequency_type === 'once') {
+          const template = existingSchedules.find(
+            (schedule) => schedule.enabled === 0
+          );
+          if (template) {
+            setOneTimeUnitsPerDose(String(template.units_per_dose ?? 1));
+          }
+          setSchedules([createEmptySchedule(0)]);
+          nextScheduleKey.current = 1;
+        } else if (medication.frequency_type === 'as_needed') {
           const template = existingSchedules.find(
             (schedule) => schedule.enabled === 0
           );
@@ -1025,7 +1034,18 @@ export default function NewMedicationScreen() {
         await updateMedication(
           medicationId,
           validated.medicationInput,
-          validated.scheduleInputs
+          frequency === 'once'
+            ? [{
+                weekday: null,
+                day_of_month: null,
+                hour: 0,
+                minute: 0,
+                dose_amount: parsePositiveNumber(doseAmount),
+                dose_unit: parsePositiveNumber(doseAmount) !== null ? doseUnit.trim() : null,
+                units_per_dose: parsePositiveNumber(oneTimeUnitsPerDose) ?? 1,
+                enabled: false,
+              }]
+            : validated.scheduleInputs
         );
       } else {
         const newMedicationId = await createMedication(
