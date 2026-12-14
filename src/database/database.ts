@@ -275,7 +275,7 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         frequency_type TEXT NOT NULL DEFAULT 'daily'
           CHECK (frequency_type IN ('daily','interval','specific_days','as_needed')),
         frequency_cycle TEXT NOT NULL DEFAULT 'none'
-          CHECK (frequency_cycle IN ('none', 'weekly', 'monthly')),
+          CHECK (frequency_cycle IN ('none', 'weekly', 'monthly', 'once')),
         interval_hours INTEGER,
         active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
