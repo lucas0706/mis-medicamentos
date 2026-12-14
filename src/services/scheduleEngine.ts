@@ -115,7 +115,11 @@ export function isDoseOnCurrentSchedule(
   medication: MedicationScheduleCandidate,
   schedules: ScheduleCandidate[]
 ): boolean {
-  if (!medication.active || medication.frequency_type === 'as_needed') {
+  if (
+    !medication.active ||
+    medication.frequency_type === 'as_needed' ||
+    medication.frequency_type === 'once'
+  ) {
     return false;
   }
 
