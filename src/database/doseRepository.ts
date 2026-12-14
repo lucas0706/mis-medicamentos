@@ -75,7 +75,8 @@ async function markDoseTakenInTransaction(
   takenAt: Date,
   units?: number
 ): Promise<boolean> {
-  const now = takenAt.toISOString();
+  const now = new Date().toISOString();
+  const takenAtIso = takenAt.toISOString();
   const dose = await transaction.getFirstAsync<DoseLog>(
     'SELECT * FROM dose_logs WHERE id = ?',
     doseId
@@ -179,7 +180,7 @@ async function markDoseTakenInTransaction(
          secondary_color_snapshot = ?,
          dose_type = ?
      WHERE id = ? AND status = 'pending'`,
-    now,
+    takenAtIso,
     stockDeducted,
     now,
     medication.name,
@@ -523,10 +524,14 @@ export async function updateDoseDetails(
 
 export async function markDoseTaken(
   doseId: string,
-  units?: number
+  units?: number,
+  takenAt: Date = new Date()
 ): Promise<void> {
+  if (Number.isNaN(takenAt.getTime())) {
+    throw new Error('La fecha y hora real de la toma no son válidas.');
+  }
+
   const db = await getDatabase();
-  const takenAt = new Date();
 
   let remindersSuspended = false;
   await withDoseTransaction(db, async (transaction) => {
