@@ -568,9 +568,11 @@ export default function MedicineCabinetScreen() {
                       { color: palette.textSecondary },
                     ]}
                   >
-                    {medication.reminders_enabled === 1
-                      ? 'Recordatorios activados'
-                      : 'Recordatorios desactivados'}
+                    {medication.frequency_type === 'once'
+                      ? 'Sin recordatorios'
+                      : medication.reminders_enabled === 1
+                        ? 'Recordatorios activados'
+                        : 'Recordatorios desactivados'}
                   </Text>
                   {medication.reminder_suspension_reason !== 'none' ? (
                     <Text
@@ -631,6 +633,7 @@ export default function MedicineCabinetScreen() {
                     </Text>
                   </View>
                   <View style={styles.cardActions}>
+                    {medication.frequency_type !== 'once' ? (
                     <Button
                       compact
                       mode="text"
@@ -655,6 +658,7 @@ export default function MedicineCabinetScreen() {
                         ? 'Desactivar recordatorios'
                         : 'Activar recordatorios'}
                     </Button>
+                    ) : null}
                     <Button
                       compact
                       mode="outlined"
